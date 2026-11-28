@@ -70,38 +70,84 @@ func init() {
 }
 
 func newUpgradeCmd() *cobra.Command {
-	return &cobra.Command{
+	var opts upgradeOptions
+	cmd := &cobra.Command{
 		Use:   "upgrade <path-to-new-binary>",
 		Short: "Swap in a new exocomp binary as a resumable, rollback-guarded workflow",
 		Long: "Runs a step-ledger choreography (Decision 0008): snapshot the data dir, stage the " +
 			"new binary beside the current one, verify it (version + doctor), atomically swap " +
 			"it in, then health-check the swapped binary. Any failed step rolls back — the prior " +
 			"binary and the pre-upgrade data snapshot are restored, leaving the system as it was.\n\n" +
+			"Optional supply-chain flags (--checksum, --bundle, --trusted-root) verify the " +
+			"candidate binary before staging or executing it; omitting them preserves zero-ceremony " +
+			"local upgrades.\n\n" +
 			"exocomp never escalates privilege: it operates only within the data dir and the " +
 			"binary's own directory. The swap takes effect on the next process start; restart " +
 			"the service (e.g. systemctl --user restart exocomp) to pick it up.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runUpgrade(cmd.Context(), cmd.OutOrStdout(), args[0])
+			fl := cmd.Flags()
+			if fl.Changed("checksum") && strings.TrimSpace(opts.ChecksumPath) == "" {
+				return errors.New("upgrade: --checksum cannot be empty")
+			}
+			if fl.Changed("bundle") && strings.TrimSpace(opts.BundlePath) == "" {
+				return errors.New("upgrade: --bundle cannot be empty")
+			}
+			if fl.Changed("trusted-root") && strings.TrimSpace(opts.TrustedRootPath) == "" {
+				return errors.New("upgrade: --trusted-root cannot be empty")
+			}
+			if fl.Changed("cert-issuer") && strings.TrimSpace(opts.CertIssuer) == "" {
+				return errors.New("upgrade: --cert-issuer cannot be empty")
+			}
+			if fl.Changed("cert-identity-regexp") && strings.TrimSpace(opts.CertIdentityRegexp) == "" {
+				return errors.New("upgrade: --cert-identity-regexp cannot be empty")
+			}
+			if strings.TrimSpace(opts.BundlePath) == "" {
+				if fl.Changed("cert-issuer") {
+					return errors.New("upgrade: --cert-issuer requires --bundle")
+				}
+				if fl.Changed("cert-identity-regexp") {
+					return errors.New("upgrade: --cert-identity-regexp requires --bundle")
+				}
+			}
+			return runUpgrade(cmd.Context(), cmd.OutOrStdout(), args[0], opts)
 		},
 	}
+	f := cmd.Flags()
+	f.StringVar(&opts.ChecksumPath, "checksum", "", "Verify candidate binary against a sha256sum file before staging")
+	f.StringVar(&opts.BundlePath, "bundle", "", "Verify candidate binary against a Sigstore .sigstore.json bundle before staging")
+	f.StringVar(&opts.TrustedRootPath, "trusted-root", "", "Sigstore trusted-root JSON for offline cosign verification (requires --bundle)")
+	f.StringVar(&opts.CertIssuer, "cert-issuer", defaultCertIssuer, "Expected OIDC certificate issuer for cosign verification")
+	f.StringVar(&opts.CertIdentityRegexp, "cert-identity-regexp", defaultCertIdentityRegexp, "Expected certificate identity regexp for cosign verification")
+	return cmd
 }
 
 // runUpgrade drives the whole choreography inline (foreground): it starts a
 // queue over an upgrade driver, hands the sequencer the ordered step list, and
 // runs it to a terminal end. On failure it rolls back and returns a non-zero
 // error; on success it reports the new version and the systemd restart handoff.
-func runUpgrade(ctx context.Context, out io.Writer, source string) error {
+func runUpgrade(ctx context.Context, out io.Writer, source string, opts upgradeOptions) error {
+	if err := validateUpgradeOptions(opts); err != nil {
+		return err
+	}
 	live, err := resolveSelf()
 	if err != nil {
 		return fmt.Errorf("upgrade: %w", err)
 	}
-	return upgradeWithBinary(ctx, out, live, source)
+	return upgradeWithOptions(ctx, out, live, source, opts)
 }
 
 // upgradeWithBinary is the choreography with the live binary already resolved,
 // so a test can drive it against a stand-in binary rather than the test process.
 func upgradeWithBinary(ctx context.Context, out io.Writer, live, source string) error {
+	return upgradeWithOptions(ctx, out, live, source, upgradeOptions{})
+}
+
+func upgradeWithOptions(ctx context.Context, out io.Writer, live, source string, opts upgradeOptions) error {
+	if err := validateUpgradeOptions(opts); err != nil {
+		return err
+	}
+
 	dir, err := dataDir()
 	if err != nil {
 		return fmt.Errorf("upgrade: resolve data dir: %w", err)
@@ -125,6 +171,27 @@ func upgradeWithBinary(ctx context.Context, out io.Writer, live, source string) 
 		return fmt.Errorf("upgrade: new binary %s is not a regular file", src)
 	}
 
+	// Copy the candidate into an owner-only directory inside dataDir first,
+	// verify that isolated copy, and stage only those verified bytes so an
+	// attacker-controlled src path cannot swap bytes between verification and staging.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("upgrade: prepare data dir: %w", err)
+	}
+	verifyDir, err := os.MkdirTemp(dir, ".upgrade-verify-*")
+	if err != nil {
+		return fmt.Errorf("upgrade: create candidate verification dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(verifyDir) }()
+	candidate := filepath.Join(verifyDir, filepath.Base(src))
+	if err := copyFileMode(src, candidate, 0o600); err != nil {
+		return fmt.Errorf("upgrade: materialize candidate %s: %w", src, err)
+	}
+
+	// Verify provenance before staging or executing the candidate binary.
+	if err := verifyUpgradeProvenance(ctx, out, candidate, opts); err != nil {
+		return err
+	}
+
 	binDir := filepath.Dir(live)
 	if err := unix.Access(binDir, unix.W_OK|unix.X_OK); err != nil {
 		// The one place privilege would be needed — and the one place exocomp
@@ -136,7 +203,7 @@ func upgradeWithBinary(ctx context.Context, out io.Writer, live, source string) 
 	}
 
 	workflowID := upgradeIDPre + time.Now().UTC().Format("20060102T150405.000000000Z")
-	paths := upgradePathsFor(dir, live, src, workflowID)
+	paths := upgradePathsFor(dir, live, candidate, workflowID)
 
 	st, err := openJobStore(ctx, out)
 	if err != nil {
