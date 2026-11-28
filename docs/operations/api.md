@@ -91,6 +91,8 @@ GET /api/v1/events/{id}
 GET /api/v1/secrets                             # metadata only — no field a value could occupy
 GET /api/v1/backups
 GET /api/v1/health                              # the same probe `doctor --output json` runs
+GET /api/v1/audit?since=&until=&action=&resource=&cursor=&limit=
+                                                # control-plane audit rows, newest first (default limit 50; 0: all)
 GET /api/v1/maintenance/readiness               # safe to reboot? (drain)
 GET /api/v1/maintenance/interrupted             # jobs a reboot left interrupted, newest first
 GET /api/v1/maintenance/restart                 # restart status / drain progress
@@ -126,6 +128,16 @@ API's contract.
 transition's row additionally carries `check_observations`, the hysteresis ledger that
 produced it — one `{observed_at, status, consecutive}` per probe, newest last; absent for
 alert and non-check events.
+
+`GET /audit` returns `audit.list`, projecting append-only control-plane audit rows newest first
+as `{id, ts, actor_kind, actor_name, face, action, resource_kind, resource_name, summary}` —
+values-free metadata only, never secret values, tokens, or shell argvs. `since` and `until`
+accept RFC3339 timestamps or positive Go durations relative to now (e.g. `24h`); `action` and
+`resource` match exact strings; `cursor` (`<unix_ms>:<id>`) pages strictly older entries;
+`limit` defaults to 50 (`0` returns all matching rows in one response; negative is `400`).
+Remote `exocomp audit export` paginates via `cursor` to stay under the client's 8 MiB response
+limit. Every `/api/v1` source, secret, run-secret, schedule, rule, silence, mute, check, and
+netgroup mutation records an entry here.
 
 `GET /approvals/{id}` adds two structured blocks to the approval, both sourced from the
 store, never from a rendered sentence, and both carrying identifiers and states only — never
