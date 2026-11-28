@@ -8,6 +8,7 @@ Newest first.
 
 ## 2026-11-28
 
+- **Control-plane audit log, export, and retention documented.** [The threat model](security/threat-model.md#agent-surface) narrows the config-write attribution residual to MCP, browser-form, and non-token local CLI paths now that `/api/v1` config and credential mutations and local `token` commands record values-free rows in `audit_log`; [the API reference](operations/api.md) adds `GET /api/v1/audit`, [running the daemon](operations/serve.md) documents `--audit-retention`, and [the CLI reference](reference/cli.md) documents `exocomp audit list` and `exocomp audit export`.
 - **Managed-host fleet SSH agent and `known_hosts` runtime shipped.** [Decision 0010](decisions/0010-source-and-credential-model.md#addendum--2026-11-28-fleet-ssh-agent-and-known_hosts-runtime), [Sources operations](operations/sources.md#managed-host-ssh--fleet-key-onboarding-known_hosts), [Sources guide](guide/sources.md#using-a-different-key-for-one-source), and the [threat model](security/threat-model.md#sources-and-supply-chain) replace the v1 caveat with the shipped per-job in-memory `ssh-agent` (`fleet/ssh`) and strict `UserKnownHostsFile` runtime.
 - **Landing page, README, and docs index repositioned for solo homelabs through teams of 2–10 admins.**
   [The knowledge base index](index.md) aligns its opening summary and links the new guides

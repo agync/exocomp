@@ -422,17 +422,19 @@ the gate.
   browser and open the values in existing bindings, so the scope's reach over the credential
   plane is stated here rather than narrowed. A path source can name any directory on the
   daemon's host, writable if asked, as the browser's source form allows.
-- **Config writes leave no actor —** the check_*/netgroup_* writes on the MCP and `/api/v1`
-  faces call the store verbs directly and record neither an actor nor a ledger row
-  (`internal/mcp/writes.go`, `internal/web/api_write.go`, `internal/store/check.go`), exactly
-  as the existing silences and mutes already write. The source, secret and run-secret writes
-  on `/api/v1` (`internal/web/api_admin.go`) name the token in the daemon log and record no
-  ledger row either. An agent's change to those is therefore not attributable after the fact.
-  Closing it needs a store-level writer/ledger seam; it is not attempted here. A schedule or
-  rule is the exception: its row records its creator (`created_by`) from every face that adds
-  one, though a
-  later change to it (enable, disable) names the token only in the daemon log, and a job it
-  fires carries the schedule or rule name, not the token.
+- **Partial config-write attribution —** `/api/v1` source, secret, run-secret, schedule,
+  rule, silence, mute, check, and netgroup mutations (`internal/web/api_admin.go`,
+  `internal/web/api_automation.go`, `internal/web/api_write.go`) and local `exocomp token`
+  commands (`cmd/exocomp/token.go`) now record append-only, values-free rows in `audit_log`
+  (`internal/store/audit.go`, `internal/service/audit.go`, readable via `GET /api/v1/audit`
+  and `exocomp audit list`/`export`), with a `BEFORE UPDATE` trigger blocking edits and
+  `serve --audit-retention` bounding retention. The preceding state mutation and the
+  `audit_log` append run as two separate writes rather than one shared SQLite transaction;
+  audit write errors are returned to callers rather than silently discarded. MCP writes
+  (`internal/mcp/writes.go`), browser config forms (`internal/web/*_write.go`), and other local
+  CLI config verbs still write directly to the store without `audit_log` entries (schedules
+  and rules still record `created_by` at creation, and jobs fired by a schedule or rule carry
+  the schedule or rule name rather than the modifying token).
 - **Shell schedules and rules run unsandboxed —** a `shell` schedule or rule runs its argv as
   the daemon's user with no kernel sandbox at any tier (`internal/sched/driver.go`,
   `executor.NewScopedShell`), so it can read the data dir, the keyring and the host key. Adding

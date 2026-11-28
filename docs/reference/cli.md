@@ -66,6 +66,8 @@ These flags apply across all CLI commands:
 - `exocomp restore`: Rebuild data directory from a Restic, S3, or Git snapshot.
 - `exocomp recovery-kit`: Re-render recovery kit structure from stored public data.
 - `exocomp kit derive/verify`: Derive secrets from the recovery card and verify printed pages.
+- `exocomp audit list [--since ... --until ... --action ... --resource ... --limit ...]`: List append-only, values-free control-plane audit entries (local or `--remote`).
+- `exocomp audit export --format jsonl [--since ... --until ... --action ... --resource ... --limit ...]`: Export control-plane audit entries as newline-delimited JSON (local or `--remote`).
 
 ## Machine-readable JSON output
 
