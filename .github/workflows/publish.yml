@@ -77,18 +77,30 @@ jobs:
     needs: arch
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Install podman
         run: |
           if ! command -v podman >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq podman
           fi
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
       - name: Log in
         run: |
-          podman login "${IMAGE%%/*}" \
+          mkdir -p "$HOME/.docker"
+          podman login --authfile "$HOME/.docker/config.json" "${IMAGE%%/*}" \
             -u "${{ github.actor }}" \
             -p "${{ secrets.GITHUB_TOKEN }}"
+          {
+            echo "DOCKER_CONFIG=$HOME/.docker"
+            echo "REGISTRY_AUTH_FILE=$HOME/.docker/config.json"
+          } >> "$GITHUB_ENV"
       - name: Assemble the manifest list and push it
+        id: digest
         env:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
@@ -98,11 +110,45 @@ jobs:
             podman manifest add --arch "$arch" --os linux \
               "$IMAGE:latest" "docker://$IMAGE:build-$arch"
           done
-          podman manifest push --all "$IMAGE:latest"
+          podman manifest push --all --digestfile /tmp/digest.txt "$IMAGE:latest"
+          DIGEST="$(tr -d '[:space:]' < /tmp/digest.txt)"
+          if ! echo "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "unexpected manifest digest: $DIGEST" >&2
+            exit 1
+          fi
           # A tag push also publishes the version, so a host can pin one.
           if [ -n "$RELEASE_TAG" ]; then
             podman tag "$IMAGE:latest" "$IMAGE:$RELEASE_TAG"
-            podman manifest push --all "$IMAGE:$RELEASE_TAG"
+            podman manifest push --all --digestfile /tmp/tag-digest.txt "$IMAGE:$RELEASE_TAG"
+            TAG_DIGEST="$(tr -d '[:space:]' < /tmp/tag-digest.txt)"
+            if ! echo "$TAG_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+              echo "unexpected tag manifest digest: $TAG_DIGEST" >&2
+              exit 1
+            fi
+            echo "tag_digest=$TAG_DIGEST" >> "$GITHUB_OUTPUT"
           fi
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           podman manifest inspect "$IMAGE:latest" > /tmp/index.json
           python3 -c 'import json; i=json.load(open("/tmp/index.json")); print("platforms:", sorted(p["os"] + "/" + p["architecture"] for p in (m["platform"] for m in i["manifests"])))'
+      - name: Sign manifest list
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          TAG_DIGEST: ${{ steps.digest.outputs.tag_digest }}
+        run: |
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          if [ -n "$TAG_DIGEST" ] && [ "$TAG_DIGEST" != "$DIGEST" ]; then
+            cosign sign --yes "${IMAGE}@${TAG_DIGEST}"
+          fi
+      - name: Attest image build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+      - name: Attest tagged image build provenance
+        if: steps.digest.outputs.tag_digest != '' && steps.digest.outputs.tag_digest != steps.digest.outputs.digest
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.digest.outputs.tag_digest }}
+          push-to-registry: true
