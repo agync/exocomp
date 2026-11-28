@@ -29,3 +29,11 @@ All execution passes through the single audited job queue and runs under the `no
 |---|---|
 | [Mobile companion](mobile.md) | QR code pairing, ntfy push notifications, and one-thumb approval decisions on phone |
 | [AI agent integration](agent-mcp.md) | Connecting coding agents (Claude, Cursor, Antigravity) to the `/mcp` endpoint with scoped bearer tokens |
+
+## Adoption, teams, and evaluation
+
+| Guide | Covers |
+|---|---|
+| [Adopting exocomp on existing infrastructure](brownfield-adoption.md) | Git vs. SQLite split, signed Ansible sources, Vault/SOPS keys, `--state-only` OpenTofu, remote `Makefile` workflows, and a 30-minute lab trial |
+| [Small-team governance and sizing](small-team.md) | Per-admin named tokens, four-eyes `decidedBySelf` enforcement, actor attribution boundaries, and sizing for 10–200 hosts |
+| [Comparing exocomp with alternatives](comparison.md) | Comparison against AWX, Semaphore UI, Terraform Cloud/Spacelift, and Atlantis, plus when not to use exocomp |
