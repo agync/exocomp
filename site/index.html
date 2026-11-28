@@ -3,38 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <script>(function(){document.documentElement.classList.add('js');try{var t=localStorage.getItem('exocomp-theme');if(!t){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
-  <title>exocomp · a homelab control plane in one Go binary</title>
-  <meta name="description" content="One operator, a handful of hosts, no external database. exocomp owns state, sequencing, keys and recovery in one static Go binary and shells out to Ansible, OpenTofu, restic, sops and age.">
+  <script>(function(){document.documentElement.classList.add('js');try{var p=new URLSearchParams(window.location.search).get('theme');var s=localStorage.getItem('exocomp-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:(s==='dark'||s==='light'||s==='system'?s:'dark');var res=pref==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.theme=res;document.documentElement.dataset.themePref=pref;}catch(e){}})();</script>
+  <title>exocomp · Self-hosted AWX + Terraform Cloud in one binary</title>
+  <meta name="description" content="Self-hosted Ansible and OpenTofu control plane in one static Go binary. Built for solo homelabs with zero setup, ready for 2 to 10 admin teams with four-eyes approvals.">
   <link rel="canonical" href="https://exocomp.dev/">
-  <meta property="og:title" content="exocomp · a homelab control plane in one Go binary">
-  <meta property="og:description" content="State, sequencing, keys and recovery in one static Go binary. Ansible, OpenTofu, restic, sops and age through one queue, with state in a single SQLite file.">
+  <meta property="og:title" content="exocomp · Self-hosted AWX + Terraform Cloud in one binary">
+  <meta property="og:description" content="Ansible playbooks and OpenTofu plans behind a single approval queue, built-in SQLite HTTP state, encrypted secrets, and restic backups.">
   <meta property="og:url" content="https://exocomp.dev/">
-  <meta property="og:image" content="https://exocomp.dev/assets/social-preview.webp?v=2">
+  <meta property="og:image" content="https://exocomp.dev/assets/social-preview.webp?v=3">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="exocomp — a homelab control plane in one Go binary">
+  <meta property="og:image:alt" content="exocomp — Ansible and OpenTofu control plane in one Go binary">
   <meta property="og:site_name" content="exocomp">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@abn">
-  <meta name="twitter:title" content="exocomp · a homelab control plane in one Go binary">
-  <meta name="twitter:description" content="State, sequencing, keys and recovery in one static Go binary. Ansible, OpenTofu, restic, sops and age through one queue, with state in a single SQLite file.">
-  <meta name="twitter:image" content="https://exocomp.dev/assets/social-preview.webp?v=2">
-  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/styles/main.css">
+  <meta name="twitter:title" content="exocomp · Self-hosted AWX + Terraform Cloud in one binary">
+  <meta name="twitter:description" content="Ansible playbooks and OpenTofu plans behind a single approval queue, built-in SQLite HTTP state, encrypted secrets, and restic backups.">
+  <meta name="twitter:image" content="https://exocomp.dev/assets/social-preview.webp?v=3">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="styles/main.css">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "exocomp",
     "url": "https://exocomp.dev/",
-    "description": "A homelab control plane in one Go binary: Ansible, OpenTofu, backups and checks through one job queue, with state in a single SQLite file.",
+    "description": "Self-hosted Ansible and OpenTofu control plane in one Go binary: single approval queue, SQLite HTTP state backend, encrypted secrets, and restic backups.",
     "operatingSystem": "Linux",
     "applicationCategory": "DevOpsApplication",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -48,38 +46,36 @@
 
   <header class="site-header">
     <div class="wrap header-inner">
-      <a href="/" class="brand" aria-label="exocomp home">
-        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 6.2A2.2 2.2 0 0 1 6.2 4h8.4L20 9.4v8.4A2.2 2.2 0 0 1 17.8 20H6.2A2.2 2.2 0 0 1 4 17.8Z"></path>
-          <circle cx="9.4" cy="14.6" r="2.1" fill="var(--accent-fill)" stroke="none"></circle>
-        </svg>
+      <a class="brand" href="#main" aria-label="exocomp home">
+        <img class="brand-mark" src="assets/favicon.svg" alt="" width="22" height="22">
         <span>exocomp</span>
+        <span class="version-tag">v0.6.0</span>
       </a>
 
-      <nav id="primary-nav" aria-label="Primary">
+      <nav id="site-nav" aria-label="Primary">
         <ul class="nav-links">
-          <li><a class="nav-link" href="#capabilities">Capabilities</a></li>
-          <li><a class="nav-link" href="#interfaces">Interfaces</a></li>
-          <li><a class="nav-link" href="#guarantees">Guarantees</a></li>
-          <li><a class="nav-link" href="#recovery">Recovery</a></li>
-          <li><a class="nav-link" href="#install">Install</a></li>
+          <li><a class="nav-link" href="#route">Follow a run</a></li>
+          <li><a class="nav-link" href="#surfaces">Surfaces</a></li>
+          <li><a class="nav-link" href="#who">Who it's for</a></li>
+          <li><a class="nav-link" href="#compare">Compare</a></li>
+          <li><a class="nav-link" href="#trust">Trust</a></li>
           <li><a class="nav-link" href="/docs/">Docs</a></li>
         </ul>
         <div class="nav-extra">
+          <a class="btn btn-primary" href="#install">Try locally</a>
           <a class="btn btn-quiet" href="https://github.com/agync/exocomp">GitHub</a>
-          <a class="btn btn-primary" href="/docs/guide/quickstart.html">Get started</a>
         </div>
       </nav>
 
       <div class="header-actions">
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" title="Switch to light theme">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-        </button>
-        <a class="icon-btn github-link" href="https://github.com/agync/exocomp" target="_blank" rel="noopener noreferrer" aria-label="exocomp on GitHub" title="exocomp on GitHub">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.73.5.5 5.73.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.17c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5Z"/></svg>
-        </a>
-        <a class="btn btn-primary header-cta" href="/docs/guide/quickstart.html">Get started</a>
-        <button id="nav-toggle" class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation">
+        <div class="theme-seg" role="group" aria-label="Color theme">
+          <button type="button" class="theme-opt" data-theme-set="system" aria-pressed="false">System</button>
+          <button type="button" class="theme-opt" data-theme-set="light" aria-pressed="false">Light</button>
+          <button type="button" class="theme-opt" data-theme-set="dark" aria-pressed="true">Dark</button>
+        </div>
+        <a class="btn btn-primary header-cta" href="#install">Try locally</a>
+        <a class="btn btn-quiet github-link" href="https://github.com/agync/exocomp">GitHub</a>
+        <button id="nav-toggle" class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open navigation">
           <svg class="nav-icon-open" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
           <svg class="nav-icon-close" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
@@ -88,582 +84,499 @@
   </header>
 
   <main id="main">
+    <section class="d-hero">
+      <div class="wrap d-hero-inner">
+        <h1>Self-hosted AWX + Terraform Cloud in one binary.</h1>
 
-    <section class="hero">
-      <div class="wrap hero-grid">
-        <div class="hero-copy">
-          <p class="kicker">Homelab control plane</p>
-          <h1>Your homelab,<br>one binary.</h1>
-          <p class="lede">
-            exocomp owns state, sequencing, keys and recovery in one static Go binary, and
-            shells out to pinned tools for the work itself. State is a single SQLite file
-            beside it — no Postgres, no Redis, no second service to keep alive.
-          </p>
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="/docs/guide/quickstart.html">Get started</a>
-            <a class="link-arrow" href="/docs/">Read the documentation <span aria-hidden="true">→</span></a>
+        <div class="d-hero-grid">
+          <div>
+            <p class="d-lead">
+              <code>exocompd</code> runs Ansible playbooks and OpenTofu plans behind a single approval queue, built-in HTTP state, encrypted secrets, and restic backups. No Kubernetes, no Postgres, and zero setup tax for one homelabber. Add named tokens and four-eyes approvals when your team grows to two to ten admins.
+            </p>
+            <div class="d-actions">
+              <a class="btn btn-primary" href="#install">Run in one command</a>
+              <a class="btn" href="#route">Follow a queued run</a>
+              <a class="link-arrow" href="/docs/guide/quickstart.html">Quickstart guide <span aria-hidden="true">→</span></a>
+            </div>
+            <p class="d-reassure">46 MB static Go binary · 32 MB idle RSS · Apache-2.0 · Zero telemetry</p>
+          </div>
+
+          <div class="term-card" role="region" aria-label="Interactive workflow transcript">
+            <div class="term-head">
+              <div class="term-tabs" role="tablist" aria-label="Operator scale">
+                <button type="button" class="term-tab is-active" id="term-tab-solo" role="tab" aria-selected="true" aria-controls="term-solo" tabindex="0" data-term-tab="solo">Solo homelab</button>
+                <button type="button" class="term-tab" id="term-tab-team" role="tab" aria-selected="false" aria-controls="term-team" tabindex="-1" data-term-tab="team">2 to 10 admin team</button>
+              </div>
+              <button type="button" class="btn-copy" data-copy-target="hero-term">Copy</button>
+            </div>
+
+            <div class="term-pane" id="term-solo" role="tabpanel" aria-labelledby="term-tab-solo">
+              <div class="term-line"><span class="term-prompt">$</span><span class="term-cmd">exocomp workspace plan prod-dns</span></div>
+              <div class="term-line"><span class="term-badge term-ok">PLAN SAVED</span><span class="term-dim">job #41 · +0 ~1 -0 · plan #12 sealed</span></div>
+              <div class="term-line"><span class="term-prompt">$</span><span class="term-cmd">exocomp workspace apply prod-dns --plan 12</span></div>
+              <div class="term-line"><span class="term-badge term-wait">ASKING</span><span class="term-dim">job #42 · policy gated · approval #7 waiting</span></div>
+              <div class="term-line"><span class="term-prompt">$</span><span class="term-cmd">exocomp approval decide 7 --approve</span></div>
+              <div class="term-line"><span class="term-badge term-ok">SUCCEEDED</span><span class="term-dim">job #42 · drift cleared in 11s · ntfy ack sent</span></div>
+            </div>
+
+            <div class="term-pane" id="term-team" role="tabpanel" aria-labelledby="term-tab-team" hidden>
+              <div class="term-line"><span class="term-prompt">$</span><span class="term-cmd">exocomp workspace apply prod-k3s --plan 15  # queued by bob</span></div>
+              <div class="term-line"><span class="term-badge term-wait">ASKING</span><span class="term-dim">job #44 · approval #8 · bob blocked from own apply (403)</span></div>
+              <div class="term-line"><span class="term-prompt">$</span><span class="term-cmd">exocomp jobs get 44                         # alice inspects diff</span></div>
+              <div class="term-line"><span class="term-dim">~ kubernetes_config_map.marker "DRIFTED" -&gt; "hello-exocomp"</span></div>
+              <div class="term-line"><span class="term-prompt">$</span><span class="term-cmd">exocomp approval decide 8 --approve           # signed by alice</span></div>
+              <div class="term-line"><span class="term-badge term-ok">SUCCEEDED</span><span class="term-dim">job #44 · applied plan #15 · state locked</span></div>
+            </div>
           </div>
         </div>
 
-        <dl class="facts">
-          <div class="fact">
-            <dt>Binary</dt>
-            <dd>One static Go process</dd>
-          </div>
-          <div class="fact">
-            <dt>State</dt>
-            <dd>SQLite, WAL mode</dd>
-          </div>
-          <div class="fact">
-            <dt>Privilege</dt>
-            <dd>No sudo, anywhere</dd>
-          </div>
-          <div class="fact">
-            <dt>Licence</dt>
-            <dd>Apache-2.0</dd>
-          </div>
+        <dl class="summary-dl" aria-label="Architecture split">
+          <dt>Replaces</dt>
+          <dd>AWX / Ansible Tower, Terraform Cloud / Atlantis, and scattered cron wrappers on admin laptops.</dd>
+          <dt>Delegates to</dt>
+          <dd>Pinned stock binaries in an isolated cgroup: <code>ansible-core</code>, <code>opentofu</code>, <code>restic</code>, <code>sops</code>, <code>age</code>, and <code>git</code>.</dd>
+          <dt>Stays in Git</dt>
+          <dd>Playbooks, inventories, OpenTofu modules, roles, SOPS files, and ansible-vault encrypted secrets.</dd>
+          <dt>Lives in SQLite</dt>
+          <dd>One FIFO job queue, built-in OpenTofu HTTP state backend with locks, approval ledger, and host state.</dd>
         </dl>
       </div>
+    </section>
 
-      <div class="wrap">
-        <figure class="figure hero-figure">
-          <div class="figure-head">
-            <span>Fig. 01 — Dashboard</span>
-            <span id="hero-theme">Obsidian · dark</span>
+    <section id="route" class="d-band">
+      <div class="wrap d-band-inner">
+        <div class="band-head">
+          <h2>Follow a run from request to exit code</h2>
+          <p>Operators, git webhooks, scheduled drift sweeps, and scoped coding agents all enter the same FIFO queue. Only the subprocess exit code decides success or failure.</p>
+        </div>
+
+        <div class="route-pills" role="tablist" aria-label="Choose a run scenario">
+          <button type="button" class="route-pill is-active" id="route-tab-0" role="tab" aria-selected="true" aria-controls="route-board" tabindex="0" data-job="0">Solo drift sweep</button>
+          <button type="button" class="route-pill" id="route-tab-1" role="tab" aria-selected="false" aria-controls="route-board" tabindex="-1" data-job="1">Team 4-eyes apply</button>
+          <button type="button" class="route-pill" id="route-tab-2" role="tab" aria-selected="false" aria-controls="route-board" tabindex="-1" data-job="2">Vault + SOPS play</button>
+          <button type="button" class="route-pill" id="route-tab-3" role="tab" aria-selected="false" aria-controls="route-board" tabindex="-1" data-job="3">Cold DR backup</button>
+          <button type="button" class="route-pill" id="route-tab-4" role="tab" aria-selected="false" aria-controls="route-board" tabindex="-1" data-job="4">Scoped coding agent</button>
+        </div>
+
+        <div class="route-board" id="route-board" role="tabpanel" aria-labelledby="route-tab-0">
+          <svg class="route-svg" id="route-svg" viewBox="0 0 1100 260" preserveAspectRatio="none" aria-hidden="true">
+            <path class="route-wire" id="wire-in-0" d="M 245 48 C 330 48, 340 130, 415 130"></path>
+            <path class="route-wire" id="wire-in-1" d="M 245 103 C 325 103, 340 130, 415 130"></path>
+            <path class="route-wire" id="wire-in-2" d="M 245 158 C 325 158, 340 130, 415 130"></path>
+            <path class="route-wire" id="wire-in-3" d="M 245 213 C 330 213, 340 130, 415 130"></path>
+            <path class="route-wire" id="wire-out-0" d="M 685 130 C 760 130, 770 48, 840 48"></path>
+            <path class="route-wire" id="wire-out-1" d="M 685 130 C 760 130, 770 103, 840 103"></path>
+            <path class="route-wire" id="wire-out-2" d="M 685 130 C 760 130, 770 158, 840 158"></path>
+            <path class="route-wire" id="wire-out-3" d="M 685 130 C 760 130, 770 213, 840 213"></path>
+          </svg>
+
+          <div class="route-cols">
+            <div>
+              <div class="route-col-title">Who asks</div>
+              <div class="route-stack">
+                <div class="r-node" id="in-0"><strong>Schedule or solo admin</strong><span>timer / local session</span></div>
+                <div class="r-node" id="in-1"><strong>Admin bearer token</strong><span>named actor (bob / alice)</span></div>
+                <div class="r-node" id="in-2"><strong>Git push webhook</strong><span>signed repo payload</span></div>
+                <div class="r-node" id="in-3"><strong>Coding agent (MCP)</strong><span>POST /mcp scoped token</span></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="route-hub" id="route-hub">
+                <div class="route-hub-head">
+                  <strong>exocompd queue</strong>
+                  <span class="chip chip-accent" id="hub-chip"><span class="chip-dot"></span><span>FIFO LOCK</span></span>
+                </div>
+                <p id="hub-desc">Serialises workspace and host locks in SQLite, injects sealed keys per job, and logs every actor.</p>
+                <div class="route-hub-rule" id="hub-rule">Rule: plan runs first; apply pauses at ASKING.</div>
+              </div>
+            </div>
+
+            <div>
+              <div class="route-col-title">What runs</div>
+              <div class="route-stack">
+                <div class="r-node" id="out-0"><strong>OpenTofu + HTTP state</strong><span>tofu plan / apply in SQLite</span></div>
+                <div class="r-node" id="out-1"><strong>Ansible + SOPS / Vault</strong><span>env + 0600 private files</span></div>
+                <div class="r-node" id="out-2"><strong>Restic + Litestream DR</strong><span>plain snapshots + WAL</span></div>
+                <div class="r-node" id="out-3"><strong>ntfy / audit ledger</strong><span>actor + diff, zero secrets</span></div>
+              </div>
+            </div>
           </div>
-          <img class="hero-shot" id="hero-shot" src="/assets/screenshots/dashboard-dark.webp"
-            data-dark="/assets/screenshots/dashboard-dark.webp" data-light="/assets/screenshots/dashboard-light.webp"
+        </div>
+
+        <div class="route-steps">
+          <div class="r-step">
+            <h3>Arrives</h3>
+            <p id="step-arrives">Daily 04:00 timer fires inside exocompd with no external cron daemon.</p>
+          </div>
+          <div class="r-step">
+            <h3>Checked</h3>
+            <p id="step-checked">Acquires workspace lock for k3s and syncs git bundle at HEAD.</p>
+          </div>
+          <div class="r-step">
+            <h3>Gated</h3>
+            <p id="step-gated">Drift detected (+0 ~1 -0). Saves plan #19 and pauses without applying.</p>
+          </div>
+          <div class="r-step">
+            <h3>Executed</h3>
+            <p id="step-executed">Sends diff summary over ntfy; exit code 0 leaves cluster untouched until approved.</p>
+          </div>
+        </div>
+
+        <div class="route-receipt">
+          <span class="route-receipt-cmd" id="receipt-cmd">$ exocomp jobs get 19  # actor=timer  workspace=k3s  exit=0</span>
+          <span class="route-receipt-meta">
+            <span class="chip chip-wait" id="receipt-chip"><span class="chip-dot"></span><span id="receipt-state">ASKING</span></span>
+            <span id="receipt-artifact">plan-19.tfplan · SQLite lock released</span>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <section id="surfaces" class="d-band">
+      <div class="wrap d-band-inner">
+        <div class="band-head">
+          <h2>See the Console once, then inspect what decides a run</h2>
+          <p>The Console surfaces what needs an operator and keeps everything else quiet. Below is the main view once, followed by focused captures of the plan diff, live job stream, and self-care checks.</p>
+        </div>
+
+        <div class="hero-shot-wrap">
+          <img id="console-shot" src="assets/screenshots/dashboard-dark.webp"
+            data-dark="assets/screenshots/dashboard-dark.webp"
+            data-light="assets/screenshots/dashboard-light.webp"
             width="1600" height="1000"
-            alt="The exocomp web dashboard: a never-synced source and five down targets in the attention band, an idle queue, and zero counts for approvals, workspaces, schedules and rules." fetchpriority="high">
-          <figcaption class="figure-foot">
-            <p>What is down, what has never synced, what is waiting on you. Everything else stays quiet.</p>
-            <a class="figure-link" href="/docs/design/web-system.html">Web system <span aria-hidden="true">→</span></a>
-          </figcaption>
-        </figure>
-      </div>
-
-      <div class="wrap toolchain">
-        <span class="toolchain-label">Delegates to</span>
-        <span class="toolchain-tools">ansible-core · opentofu · restic · sops · age · git</span>
-        <span class="toolchain-note">Pinned versions, standard formats.</span>
-      </div>
-    </section>
-
-    <section class="section" id="capabilities" aria-labelledby="capabilities-title">
-      <div class="wrap section-grid">
-        <div class="rail">
-          <span class="rail-num">01</span>
-          <span class="rail-label">Capabilities</span>
+            alt="exocomp Console showing queue state, host health, backup age, and workspaces"
+            fetchpriority="high">
         </div>
-        <div class="content">
-          <h2 id="capabilities-title">Five capabilities, one queue.</h2>
-          <p class="section-desc">
-            The console, the TUI, the CLI, a schedule, a matched webhook and an MCP call all
-            enqueue the same job before anything runs. Guardrails live in the queue, so no
-            surface can route around them.
-          </p>
+        <p class="shot-cap">Queue depth, host checks, saved plans, and backup age in one place. Dark Obsidian and Light Lab Notebook match automatically, with more views in the <a href="/docs/design/gallery.html">visual gallery</a>.</p>
 
-          <ul class="spec-list">
-            <li class="spec-row">
-              <h3 class="spec-name">Ansible <span>Configuration</span></h3>
-              <p class="spec-desc">
-                Playbooks, ad-hoc commands and inventories from your own git checkouts.
-                A <code>--check</code> run reports drift per host, and only the count of
-                would-change tasks, never a diff that might hold a secret.
-              </p>
-              <code class="spec-cmd">exocomp playbook run <span>&lt;playbook&gt;</span></code>
-            </li>
-            <li class="spec-row">
-              <h3 class="spec-name">OpenTofu <span>Provisioning</span></h3>
-              <p class="spec-desc">
-                Plan, read the diff, then apply the saved plan. State is served by an HTTP
-                backend over SQLite, so MinIO and its conditional writes are not in the path,
-                and state history comes from the database rather than a bucket.
-              </p>
-              <code class="spec-cmd">exocomp workspace plan <span>&lt;name&gt;</span></code>
-            </li>
-            <li class="spec-row">
-              <h3 class="spec-name">Secrets <span>Envelope</span></h3>
-              <p class="spec-desc">
-                One data key, wrapped to every age recipient you trust and split into
-                purpose-bound subkeys. Run secrets reach the sandbox and stop there; the key
-                printed at setup is the only copy at the top of the chain, and the database
-                never holds it.
-              </p>
-              <code class="spec-cmd">exocomp secrets add <span>&lt;name&gt;</span></code>
-            </li>
-            <li class="spec-row">
-              <h3 class="spec-name">Backups <span>Three legs</span></h3>
-              <p class="spec-desc">
-                restic to a NAS, an S3 endpoint and an age-encrypted git repository. Any
-                one target restores the control plane; Litestream keeps a continuous copy of
-                the database beside them.
-              </p>
-              <code class="spec-cmd">exocomp backup run</code>
-            </li>
-            <li class="spec-row">
-              <h3 class="spec-name">Agents <span>MCP over HTTP</span></h3>
-              <p class="spec-desc">
-                The write verbs of the API, exposed to an agent at <code>POST /mcp</code>
-                behind a scoped token. Same queue, same sandbox, same approval gates as a
-                person at the console — no ambient authority.
-              </p>
-              <code class="spec-cmd">POST /mcp</code>
-            </li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="interfaces" aria-labelledby="interfaces-title">
-      <div class="wrap section-grid">
-        <div class="rail">
-          <span class="rail-num">02</span>
-          <span class="rail-label">Interfaces</span>
-        </div>
-        <div class="content">
-          <h2 id="interfaces-title">Healthy is quiet. Failure is loud.</h2>
-          <p class="section-desc">
-            The console is an instrument panel, not a dashboard of reassurance. State is a
-            word and a colour, and signal colour is spent only where an operator has a
-            decision to make. A nominal system shows quiet counts and an empty attention band.
-          </p>
-
-          <div class="gallery" data-gallery>
-            <div class="tabbar" role="tablist" aria-label="Interface screenshots">
-              <button class="tab is-active" id="tab-plan" type="button" role="tab" aria-selected="true" aria-controls="gallery-panel" tabindex="0"
-                data-src="/assets/screenshots/tofu-plan-diff.webp" data-w="1640" data-h="1100"
-                data-alt="An OpenTofu plan diff for the k3s workspace, showing one resource to update and drift found outside the declared state"
-                data-fig="Fig. 02 — Plan diff"
-                data-meta="Workspace k3s"
-                data-caption="A saved plan against serial 10, with drift found outside the declared state. Applying updates one attribute and destroys nothing."
-                data-href="/docs/guide/opentofu.html" data-link="OpenTofu">Plan diff</button>
-              <button class="tab" id="tab-log" type="button" role="tab" aria-selected="false" aria-controls="gallery-panel" tabindex="-1"
-                data-src="/assets/screenshots/job-log-tail.webp" data-w="1600" data-h="1012"
-                data-alt="A live job log for workspace k3s showing the apply streaming from the queue"
-                data-fig="Fig. 03 — Job log"
-                data-meta="Queue · one job"
-                data-caption="An apply streaming from the queue: who asked, which workspace, and the log as it runs."
-                data-href="/docs/operations/adhoc-and-partial.html" data-link="Job execution">Job log</button>
-              <button class="tab" id="tab-tui" type="button" role="tab" aria-selected="false" aria-controls="gallery-panel" tabindex="-1"
-                data-src="/assets/screenshots/tui-home.webp" data-w="1600" data-h="1187"
-                data-alt="The exocomp terminal interface showing needs-you items, the running queue, backup freshness, workspace drift and next fire times"
-                data-fig="Fig. 04 — Terminal"
-                data-meta="Bubble Tea"
-                data-caption="The same state over SSH: what needs you, what is running, and when the next restore drill fires."
-                data-href="/docs/design/tui-system.html" data-link="Terminal UI">Terminal UI</button>
-              <button class="tab" id="tab-system" type="button" role="tab" aria-selected="false" aria-controls="gallery-panel" tabindex="-1"
-                data-src="/assets/screenshots/system-dr.webp" data-w="1600" data-h="1159"
-                data-alt="The system page: dead-man heartbeat armed, Litestream replication lag, and backup freshness per target"
-                data-fig="Fig. 05 — System"
-                data-meta="Lab notebook · light"
-                data-caption="Self-care: the dead-man heartbeat, Litestream lag, and per-target backup freshness with the last failure named."
-                data-href="/docs/operations/disaster-recovery.html" data-link="Disaster recovery">System</button>
-            </div>
-
-            <div class="gallery-panel" id="gallery-panel" role="tabpanel" aria-labelledby="tab-plan">
-            <figure class="figure gallery-figure">
-              <div class="figure-head">
-                <span id="gallery-fig">Fig. 02 — Plan diff</span>
-                <span id="gallery-meta">Workspace k3s</span>
+        <div class="plates-grid">
+          <div class="plate-card">
+            <div class="plate-head">
+              <h3 id="plate1-title">Saved plan diff and four-eyes gate</h3>
+              <div class="plate-switch" role="tablist" aria-label="Inspection capture">
+                <button type="button" class="plate-btn is-active" id="plate-tab-diff" role="tab" aria-selected="true" aria-controls="plate1-panel" tabindex="0" data-plate="diff">Plan diff</button>
+                <button type="button" class="plate-btn" id="plate-tab-log" role="tab" aria-selected="false" aria-controls="plate1-panel" tabindex="-1" data-plate="log">Live log</button>
               </div>
-              <div class="gallery-media">
-                <img id="gallery-image" src="/assets/screenshots/tofu-plan-diff.webp" width="1640" height="1100"
-                  alt="An OpenTofu plan diff for the k3s workspace, showing one resource to update and drift found outside the declared state" decoding="async">
-              </div>
-              <figcaption class="figure-foot">
-                <p id="gallery-caption">A saved plan against serial 10, with drift found outside the declared state. Applying updates one attribute and destroys nothing.</p>
-                <a id="gallery-link" class="figure-link" href="/docs/guide/opentofu.html">OpenTofu <span aria-hidden="true">→</span></a>
-              </figcaption>
-            </figure>
             </div>
+            <div class="plate-frame plate-frame--dark" id="plate1-panel" role="tabpanel" aria-labelledby="plate-tab-diff">
+              <img id="plate1-img" src="assets/screenshots/crop-plan-diff.webp" width="1510" height="805" alt="Saved OpenTofu plan diff highlighting kubernetes_config_map.marker drift before approval" decoding="async">
+            </div>
+            <p class="plate-desc" id="plate1-desc">Inspect resource attribute changes before an apply runs. Submitting an apply plan locks out the submitter from approving it.</p>
           </div>
 
-          <p class="aside-note">
-            Phone approvals are in development. The design and the preview are in the
-            <a href="/docs/guide/mobile.html">mobile guide</a>.
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="guarantees" aria-labelledby="guarantees-title">
-      <div class="wrap section-grid">
-        <div class="rail">
-          <span class="rail-num">03</span>
-          <span class="rail-label">Guarantees</span>
-        </div>
-        <div class="content">
-          <h2 id="guarantees-title">Rules the code is held to.</h2>
-          <p class="section-desc">
-            Each of these is a merge-blocking invariant, not a preference. Where a feature
-            needs one of them relaxed, the feature is what changes.
-          </p>
-
-          <ol class="pledges">
-            <li class="pledge">
-              <span class="pledge-num">01</span>
-              <h3>One process, one file</h3>
-              <p>
-                No Postgres cluster, no Redis queue, no consensus. A user service or a
-                rootless container, and WAL-mode SQLite, with Litestream as an optional fast
-                path.
-              </p>
-            </li>
-            <li class="pledge">
-              <span class="pledge-num">02</span>
-              <h3>Nothing bespoke on disk</h3>
-              <p>
-                Plain restic repositories, plain git bundles, plain age files, standard
-                OpenTofu state. A restore needs <code>age</code> and <code>restic</code>,
-                not exocomp.
-              </p>
-            </li>
-            <li class="pledge">
-              <span class="pledge-num">03</span>
-              <h3>Exit codes decide</h3>
-              <p>
-                Ansible, tofu and restic are trusted by exit status. Parsed output makes the
-                UI legible and never overrules the verdict.
-              </p>
-            </li>
-            <li class="pledge">
-              <span class="pledge-num">04</span>
-              <h3>Secrets stay out</h3>
-              <p>
-                No secrets in logs, job events, flags, docs or test fixtures. Run secrets are
-                handed to the sandbox and dropped there.
-              </p>
-            </li>
-            <li class="pledge">
-              <span class="pledge-num">05</span>
-              <h3>One queue, no side doors</h3>
-              <p>
-                A TUI keypress, a schedule, a webhook, an API call, an MCP call — all of it
-                lands in the same FIFO before execution, which is what makes the guardrails
-                enforceable.
-              </p>
-            </li>
-            <li class="pledge">
-              <span class="pledge-num">06</span>
-              <h3>No sudo, anywhere</h3>
-              <p>
-                Nothing here elevates. Work that needs root becomes an explicit request to
-                the operator, not a privilege the daemon holds.
-              </p>
-            </li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="cli" aria-labelledby="cli-title">
-      <div class="wrap section-grid">
-        <div class="rail">
-          <span class="rail-num">04</span>
-          <span class="rail-label">Command line</span>
-        </div>
-        <div class="content">
-          <h2 id="cli-title">Built to be scripted.</h2>
-          <p class="section-desc">
-            One JSON envelope with a pinned <code>schema_version</code>, fixed ordering and no
-            volatile fields: unchanged state returns byte-identical output. Exit codes carry
-            the verdict for a shell, and the same codes carry it for an agent.
-          </p>
-
-          <div class="cli">
-            <div class="cli-term">
-              <div class="tabbar tabbar-sm" role="tablist" aria-label="Command line examples">
-                <button class="tab is-active" id="cli-tab-json" type="button" role="tab" aria-selected="true" aria-controls="cli-panel" tabindex="0" data-key="json">Ad-hoc JSON</button>
-                <button class="tab" id="cli-tab-drift" type="button" role="tab" aria-selected="false" aria-controls="cli-panel" tabindex="-1" data-key="drift">Drift check</button>
-                <button class="tab" id="cli-tab-live" type="button" role="tab" aria-selected="false" aria-controls="cli-panel" tabindex="-1" data-key="live">Live job</button>
-              </div>
-              <div class="terminal" id="cli-panel" role="tabpanel" aria-labelledby="cli-tab-json">
-                <div class="terminal-cmd"><span class="prompt" aria-hidden="true">$</span> <span id="cli-cmd">exocomp command --host 'web*' --output json -- hostname -f | jq</span></div>
-                <pre id="cli-out" tabindex="0">{
-  "schema_version": 1,
-  "kind": "command.result",
-  "data": {
-    "job_id": 42,
-    "state": "succeeded",
-    "exit_code": 0,
-    "hosts": {
-      "web01": {
-        "status": "CHANGED",
-        "rc": 0,
-        "changed": true,
-        "stdout": "web01.internal.homelab"
-      },
-      "web02": {
-        "status": "CHANGED",
-        "rc": 0,
-        "changed": true,
-        "stdout": "web02.internal.homelab"
-      }
-    }
-  }
-}</pre>
-              </div>
+          <div class="plate-card">
+            <div class="plate-head">
+              <h3>Built-in backups, Litestream, and dead-man switch</h3>
             </div>
+            <div class="plate-frame plate-frame--light">
+              <img src="assets/screenshots/crop-self-care.webp" width="1544" height="622" alt="Dead-man countdown, ntfy notifications, Litestream replication lag, and restic backup targets" decoding="async">
+            </div>
+            <p class="plate-desc">Every target holds standard <code>age</code> and <code>restic</code> files plus WAL snapshots. Rebuild on a blank Linux box with no registry and zero exocomp code via the <a href="/docs/operations/disaster-recovery.html">recovery runbook</a>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
 
-            <div class="cli-codes">
-              <table class="codes">
-                <caption>Exit codes</caption>
-                <tbody>
-                  <tr><td>0</td><td>ok</td></tr>
-                  <tr><td>1</td><td>generic failure</td></tr>
-                  <tr><td>2</td><td>changes present</td></tr>
-                  <tr><td>3</td><td>not found</td></tr>
-                  <tr><td>4</td><td>unauthenticated or forbidden</td></tr>
-                  <tr><td>5</td><td>conflict, or the lock is held</td></tr>
-                  <tr><td>6</td><td>awaiting approval</td></tr>
-                  <tr><td>7</td><td>busy — retry later</td></tr>
-                </tbody>
-              </table>
-              <p class="fineprint">
-                The process exit code and the JSON <code>error.code</code> are two views of
-                the same taxonomy, so a shell and a model branch on the same integers.
-              </p>
-              <p class="fineprint fineprint-block">
-                The CLI, <code>/api/v1</code> and MCP all marshal through this one envelope.
-                Payloads are values-free by design: identifiers, states, keys and counts,
-                never a secret or a raw log.
-              </p>
+    <section id="who" class="d-band">
+      <div class="wrap d-band-inner">
+        <div class="band-head">
+          <h2>From one homelab to a 200-host team</h2>
+          <p>The core path never requires an identity provider or ops cluster. Team safeguards switch on incrementally as you add tokens.</p>
+        </div>
+
+        <div class="who-cols">
+          <div class="who-col">
+            <h3>One operator homelab</h3>
+            <p>Start one rootless container or systemd unit with zero external dependencies. Scheduled drift runs, automated restic snapshots, and mobile ntfy approvals work out of the box.</p>
+            <p class="who-col-link"><a class="link-arrow" href="/docs/guide/quickstart.html">Homelab quickstart <span aria-hidden="true">→</span></a></p>
+          </div>
+          <div class="who-col">
+            <h3>Small ops teams (2 to 10 admins)</h3>
+            <p>Issue per-admin bearer tokens. Exocomp stamps every job with its actor and enforces non-self-approval so nobody applies their own production plan unreviewed.</p>
+            <p class="who-col-link"><a class="link-arrow" href="/docs/guide/small-team.html">Small-team guide <span aria-hidden="true">→</span></a></p>
+          </div>
+          <div class="who-col">
+            <h3>Regulated and airgapped sites</h3>
+            <p>Run completely offline with zero telemetry, local OpenBao Transit or <code>age</code> sealing, a published threat model, and a machine-readable SBOM per release.</p>
+            <p class="who-col-link"><a class="link-arrow" href="/docs/security/threat-model.html">Threat model &amp; SBOM <span aria-hidden="true">→</span></a></p>
+          </div>
+        </div>
+
+        <div class="brownfield-block">
+          <div class="brownfield-head">
+            <div>
+              <h3 class="brownfield-title">Keep your existing Ansible repo and workflows</h3>
+              <p class="brownfield-sub">Nothing migrates into a proprietary database format. Point exocomp at your repository on day one and keep every laptop workflow working beside it.</p>
+            </div>
+            <a class="link-arrow" href="/docs/guide/brownfield-adoption.html">Brownfield adoption guide <span aria-hidden="true">→</span></a>
+          </div>
+
+          <div class="bf-grid">
+            <div class="bf-item">
+              <h4>Inventories, playbooks, and Makefiles stay put</h4>
+              <p>Keep <code>inventory.yml</code>, <code>group_vars/</code>, and repo wrappers untouched in Git. Scheduled runs fetch the signed commit and execute without rewriting roles.</p>
+            </div>
+            <div class="bf-item">
+              <h4>SOPS and ansible-vault encrypted in place</h4>
+              <p>Seal your <code>age</code> or vault passphrase into exocomp once. Subprocesses receive SOPS keys via job env and Vault passwords via <code>0600</code> per-job private files removed on exit.</p>
+            </div>
+            <div class="bf-item">
+              <h4>OpenTofu HTTP backend in one stanza</h4>
+              <p>Generate the backend block with <code>exocomp workspace backend &lt;name&gt; --config</code> to move laptop statefiles into locked SQLite storage without touching module HCL.</p>
+            </div>
+            <div class="bf-item">
+              <h4>Same workflows over SSH and TUI</h4>
+              <p>Every action in the browser console runs identically through <code>exocomp</code> CLI subcommands and the keyboard-driven <code>exocomp tui</code> terminal view.</p>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="recovery" aria-labelledby="recovery-title">
-      <div class="wrap section-grid">
-        <div class="rail">
-          <span class="rail-num">05</span>
-          <span class="rail-label">Recovery</span>
+    <section id="compare" class="d-band">
+      <div class="wrap d-band-inner">
+        <div class="band-head">
+          <h2>What it replaces, and where it stops</h2>
+          <p>Positioned honestly beside the heavier tools teams normally wire up separately.</p>
         </div>
-        <div class="content">
-          <h2 id="recovery-title">The restore path does not need exocomp.</h2>
-          <p class="section-desc">
-            The recovery kit is printed once at setup and the key never reaches the
-            database. The chain from that key to a running daemon is executable by hand,
-            with stock tools and no registry.
-          </p>
 
-          <div class="recovery">
-            <ol class="steps">
-              <li class="step">
-                <span class="step-num">01</span>
-                <div>
-                  <h3>Printed once</h3>
-                  <p>
-                    The age recovery key is printed at setup and never written to the
-                    database. <code>exocomp recovery-kit</code> reprints the recipe, not the key.
-                  </p>
-                </div>
-              </li>
-              <li class="step">
-                <span class="step-num">02</span>
-                <div>
-                  <h3>Fetch the copy</h3>
-                  <p>
-                    Pull the restic repository, or the encrypted git copy, from the NAS, the
-                    S3 bucket or wherever the offsite copy lives.
-                  </p>
-                </div>
-              </li>
-              <li class="step">
-                <span class="step-num">03</span>
-                <div>
-                  <h3>Restore with stock tools</h3>
-                  <p>
-                    <code>recovery.sh</code> decrypts the database and the fleet keys on a
-                    clean Linux host. It does not need the exocomp binary or this project's
-                    source.
-                  </p>
-                </div>
-              </li>
-              <li class="step">
-                <span class="step-num">04</span>
-                <div>
-                  <h3>Start the daemon</h3>
-                  <p>
-                    Point a fresh unit or container at the restored directory. It comes up
-                    with its state, keys and queue intact.
-                  </p>
-                </div>
-              </li>
-            </ol>
+        <div class="compare-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th class="col-exo">exocomp v0.6</th>
+                <th>AWX / Tower</th>
+                <th>Semaphore</th>
+                <th>TFC / Atlantis</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Ansible + OpenTofu unified queue</th>
+                <td class="col-exo">Yes, single FIFO lock</td>
+                <td>Ansible only</td>
+                <td>Via wrapper scripts</td>
+                <td>Terraform / Tofu only</td>
+              </tr>
+              <tr>
+                <th>Runtime dependencies</th>
+                <td class="col-exo">1 Go binary + SQLite (32 MB RSS)</td>
+                <td>Kubernetes / Compose + Postgres + Redis</td>
+                <td>Go binary + Postgres or MySQL</td>
+                <td>SaaS cloud or container replicas</td>
+              </tr>
+              <tr>
+                <th>Built-in Tofu state &amp; drift alerts</th>
+                <td class="col-exo">Yes, SQLite HTTP backend</td>
+                <td>No</td>
+                <td>Bring external backend</td>
+                <td>Yes (cloud or PR comments)</td>
+              </tr>
+              <tr>
+                <th>Four-eyes &amp; agent gating</th>
+                <td class="col-exo">Actor tokens + 403 self-block</td>
+                <td>Full RBAC enterprise orgs</td>
+                <td>Project-level roles</td>
+                <td>Git PR reviews</td>
+              </tr>
+              <tr>
+                <th>Vendorless cold backup DR</th>
+                <td class="col-exo">restic + Litestream + shell script</td>
+                <td>External DB backup</td>
+                <td>External DB backup</td>
+                <td>SaaS or backend snapshots</td>
+              </tr>
+              <tr>
+                <th>Zero-ceremony homelab path</th>
+                <td class="col-exo">Yes, runs without setup</td>
+                <td>Heavy cluster footprint</td>
+                <td>Needs DB provisioning</td>
+                <td>Requires PR flow or org account</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-            <figure class="figure code-figure">
-              <div class="figure-head">
-                <span>Cold restore</span>
-                <span>recovery.sh</span>
-              </div>
-              <pre class="code" tabindex="0"><code><span class="hl-comment"># a clean host, four inputs, stock tools</span>
-./recovery.sh \
-  --from <span class="hl-var">s3:https://nas.example/exocomp</span> \
-  --identity <span class="hl-var">~/recovery.age</span> \
-  --keyring <span class="hl-var">~/keyring.age</span> \
-  --dest <span class="hl-var">/var/lib/exocomp</span></code></pre>
-              <figcaption class="figure-foot">
-                <p>Then start the same unit or container as before.</p>
-                <a class="figure-link" href="/docs/operations/disaster-recovery.html">Recovery runbook <span aria-hidden="true">→</span></a>
-              </figcaption>
-            </figure>
+        <p class="escape-note">
+          Need cross-organisation multi-tenancy, OIDC group RBAC across hostile teams, or HA active-active schedulers? Keep AWX, or run one 32 MB exocomp instance per trust domain. Read the full <a href="/docs/guide/comparison.html">comparison guide</a> and <a href="/docs/decisions/0028-single-trust-domain-and-solo-default.html">Decision 0028</a>.
+        </p>
+      </div>
+    </section>
+
+    <section id="trust" class="d-band">
+      <div class="wrap d-band-inner">
+        <div class="band-head">
+          <h2>Honest boundaries before you deploy it</h2>
+          <p>What lives inside the binary, what delegates to standard UNIX tools, and what pre-1.0 caveats apply today.</p>
+        </div>
+
+        <div class="dl-split">
+          <div class="dl-box">
+            <h3>Pinned stock tools (exec isolation)</h3>
+            <dl>
+              <dt>ansible-core</dt>
+              <dd>Runs playbooks directly against your SSH inventory and Vault config.</dd>
+              <dt>opentofu</dt>
+              <dd>Executes plans and applies against locked SQLite HTTP state.</dd>
+              <dt>restic &amp; age</dt>
+              <dd>Encrypts offsite snapshots and sealed bundles in plain open formats.</dd>
+              <dt>sops &amp; git</dt>
+              <dd>Keeps encrypted repo vars readable offline with standard CLI tools.</dd>
+            </dl>
+          </div>
+
+          <div class="dl-box">
+            <h3>Enforced inside exocompd</h3>
+            <dl>
+              <dt>One FIFO queue</dt>
+              <dd>Workspace and host locks live in SQLite, never client scripts.</dd>
+              <dt>Exit-code truth</dt>
+              <dd>Subprocess exit status decides job state; parsed text enriches logs.</dd>
+              <dt>Secret redaction</dt>
+              <dd>Decrypted values never hit job logs, events, API responses, or tests.</dd>
+              <dt>Actor accountability</dt>
+              <dd>Submits and approvals record named tokens and block self-approval.</dd>
+            </dl>
+          </div>
+        </div>
+
+        <div class="boundary-cols">
+          <div class="boundary-col">
+            <h3>What a sandboxed job cannot reach</h3>
+            <ul class="boundary-list">
+              <li>Never runs <code>sudo</code>; privileged host tasks turn into explicit operator instructions.</li>
+              <li>Subprocesses cannot read <code>exocomp.db</code>, age private keys, or peer token hashes.</li>
+              <li><code>POST /mcp</code> separates <code>readonly</code>, <code>operator</code>, and <code>approve</code> token scopes so unattended applies remain gated.</li>
+              <li>Logs and SSE job streams cap active readers and scrub registered secret values in flight.</li>
+            </ul>
+          </div>
+
+          <div class="boundary-col">
+            <h3>Stated upfront (v0.6.0 pre-1.0)</h3>
+            <ul class="boundary-list">
+              <li><a href="/docs/decisions/0028-single-trust-domain-and-solo-default.html">Single trust domain per daemon</a>: <code>operator</code> tokens share an infrastructure trust boundary.</li>
+              <li><a href="/docs/operations/release-stability.html">Pre-1.0 stability policy</a>: minor schemas may tighten before <code>v1.0</code> under recorded decision ADRs.</li>
+              <li>Every release publishes the <a href="/docs/security/threat-model.html">threat model controls (T1 to T37)</a> and <a href="/docs/sbom/bill-of-materials.html">pinned bill of materials</a>.</li>
+              <li>Community-supported under Apache-2.0 with zero telemetry or license checks.</li>
+            </ul>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="install" aria-labelledby="install-title">
-      <div class="wrap section-grid">
-        <div class="rail">
-          <span class="rail-num">06</span>
-          <span class="rail-label">Install</span>
+    <section id="install" class="d-band d-band-tight">
+      <div class="wrap d-band-inner">
+        <div class="band-head">
+          <h2>Run the five-minute trial</h2>
+          <p>Start one rootless container or download the static Linux binary. Keep your repos in Git and run the first dry-run plan in minutes.</p>
         </div>
-        <div class="content">
-          <h2 id="install-title">One binary, wherever you keep it.</h2>
-          <p class="section-desc">
-            Install the release binary or build it from source. A user service and a rootless
-            container run the same daemon and the same first-run wizard, which mints the keys
-            and prints the recovery kit. Container installs (Quadlet, Compose) are in the
-            <a href="/docs/operations/bootstrap.html">bootstrap guide</a>.
-          </p>
 
-          <div class="install">
-            <div class="tabbar" role="tablist" aria-label="Installation methods">
-              <button class="tab is-active" id="install-tab-systemd" type="button" role="tab" aria-selected="true" aria-controls="install-panel" tabindex="0" data-snippet="systemd">User service</button>
-              <button class="tab" id="install-tab-source" type="button" role="tab" aria-selected="false" aria-controls="install-panel" tabindex="-1" data-snippet="source">From source</button>
+        <div class="install">
+          <div class="tabbar" role="tablist" aria-label="Install method">
+            <button type="button" class="tab is-active" id="install-tab-container" role="tab" aria-selected="true" aria-controls="install-panel" tabindex="0" data-install-tab="container">Container (Podman / Docker)</button>
+            <button type="button" class="tab" id="install-tab-binary" role="tab" aria-selected="false" aria-controls="install-panel" tabindex="-1" data-install-tab="binary">Static Linux binary + lab trial</button>
+          </div>
+
+          <div class="code-panel" id="install-panel" role="tabpanel" aria-labelledby="install-tab-container">
+            <div class="code-head">
+              <span id="install-label">Rootless container with local SQLite volume</span>
+              <button type="button" class="btn-copy" data-copy-target="install-snippet">Copy</button>
             </div>
-            <div class="code-panel" id="install-panel" role="tabpanel" aria-labelledby="install-tab-systemd">
-              <div class="code-head">
-                <span>Shell</span>
-                <button id="install-copy" class="btn btn-copy" type="button" aria-live="polite">Copy</button>
-              </div>
-              <pre class="install-snippet" data-snippet="systemd" tabindex="0"># release binary, checksum, then the first-run wizard
+            <pre id="install-container" class="install-snippet" tabindex="0"><code><span class="hl-comment"># Create volume, mint initial web token, and start rootless exocompd</span>
+podman volume create exocomp-data
+podman run --rm --userns keep-id -v exocomp-data:/var/lib/exocomp \
+  ghcr.io/agync/exocomp:latest --no-input token new web
+podman run -d --name exocomp --userns keep-id \
+  -p 127.0.0.1:8642:8642 \
+  -v exocomp-data:/var/lib/exocomp \
+  ghcr.io/agync/exocomp:latest serve --port 8643 --web-addr 0.0.0.0:8642
+
+<span class="hl-comment"># Register your Git repo and OpenTofu workspace, then queue a plan</span>
+podman exec exocomp exocomp source add infra --url https://github.com/you/infra-repo.git
+podman exec exocomp exocomp workspace add prod-dns --dir infra/tofu/dns
+podman exec exocomp exocomp workspace plan prod-dns   <span class="hl-comment"># seals saved plan</span></code></pre>
+
+            <pre id="install-binary" class="install-snippet" hidden tabindex="0"><code><span class="hl-comment"># Install single static binary (46 MB, Linux amd64; container covers arm64)</span>
 curl -fsSLO https://github.com/agync/exocomp/releases/latest/download/exocomp
 curl -fsSLO https://github.com/agync/exocomp/releases/latest/download/exocomp.sha256
 sha256sum -c exocomp.sha256
 install -Dm755 exocomp ~/.local/bin/exocomp
+
+<span class="hl-comment"># Run first-run setup, start daemon, issue a second admin token</span>
 exocomp setup
-
-# then keep it running as a user service
-mkdir -p ~/.config/systemd/user
-cat &gt; ~/.config/systemd/user/exocomp.service &lt;&lt;'EOF'
-[Unit]
-Description=exocomp control plane
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=%h/.local/bin/exocomp serve --port 8643 --web-addr 127.0.0.1:8642
-Restart=on-failure
-RestartSec=3s
-
-[Install]
-WantedBy=default.target
-EOF
-systemctl --user daemon-reload
-systemctl --user enable --now exocomp</pre>
-              <pre class="install-snippet" data-snippet="source" hidden tabindex="0"># Go 1.26 or newer
-git clone https://github.com/agync/exocomp
-cd exocomp
-
-make build          # -&gt; bin/exocomp
-make check          # fmt, vet, lint and the short test suite
-make check-race     # the same gate with -race ./...</pre>
-            </div>
+exocomp serve --port 8643 --web-addr 127.0.0.1:8642 &amp;
+exocomp token new alice --scope operator
+exocomp doctor   <span class="hl-comment"># verifies ansible-core, opentofu, age, restic</span></code></pre>
           </div>
-
-          <p class="aside-note">
-            Linux. The release binary is amd64; the container image is a manifest list for amd64
-            and arm64, and a source build covers either. Quadlet needs Podman 4.4 or newer,
-            building needs Go 1.26 or newer, and the web surface stays on loopback until you
-            mint a token. The binary, the docs and the design system all live in
-            <a href="https://github.com/agync/exocomp">one repository</a>.
-          </p>
         </div>
       </div>
     </section>
-
-    <aside class="origin" aria-labelledby="origin-title">
-      <div class="wrap origin-grid">
-        <p class="rail-label" id="origin-title">Why “exocomp”</p>
-        <div class="origin-body">
-          <p>
-            In <em>The Next Generation</em>, an exocomp is a small, self-contained unit that
-            reconfigures its tool bay for the job in front of it. The name is a nod, not an
-            architecture diagram: one small process, and the tools you already run.
-          </p>
-          <a class="link-arrow" href="/docs/decisions/0002-project-name-exocomp.html">Decision 0002 — the name <span aria-hidden="true">→</span></a>
-        </div>
-      </div>
-    </aside>
-
   </main>
 
   <footer class="site-footer">
-    <div class="wrap footer-grid">
-      <div class="footer-brand">
-        <p class="footer-wordmark">
-          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 6.2A2.2 2.2 0 0 1 6.2 4h8.4L20 9.4v8.4A2.2 2.2 0 0 1 17.8 20H6.2A2.2 2.2 0 0 1 4 17.8Z"></path>
-            <circle cx="9.4" cy="14.6" r="2.1" fill="var(--accent-fill)" stroke="none"></circle>
-          </svg>
-          exocomp
-        </p>
-        <p>A homelab control plane in one Go binary. One operator, a handful of hosts, no external database.</p>
-        <p class="footer-meta">
-          <a href="https://github.com/agync/exocomp">GitHub</a>
-          <a href="https://github.com/agync/exocomp/releases">Releases</a>
-          <a href="/docs/operations/CHANGELOG.html">Changelog</a>
-          <a href="https://github.com/agync/exocomp/blob/main/LICENSE">Apache-2.0</a>
-        </p>
+    <div class="wrap">
+      <div class="security-banner">
+        <span>Found a security problem? Report vulnerabilities privately via GitHub Security Advisories instead of opening a public issue.</span>
+        <a class="link-arrow" href="https://github.com/agync/exocomp/security/advisories/new">Report security issue <span aria-hidden="true">→</span></a>
       </div>
 
-      <div class="footer-col">
-        <h3>Guide</h3>
-        <ul>
-          <li><a href="/docs/guide/quickstart.html">Quickstart</a></li>
-          <li><a href="/docs/guide/sources.html">Sources and inventories</a></li>
-          <li><a href="/docs/guide/ansible.html">Ansible</a></li>
-          <li><a href="/docs/guide/opentofu.html">OpenTofu</a></li>
-          <li><a href="/docs/guide/secrets.html">Secrets and fleet keys</a></li>
-          <li><a href="/docs/guide/agent-mcp.html">MCP for agents</a></li>
-        </ul>
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <p class="footer-wordmark">
+            <img class="brand-mark" src="assets/favicon.svg" alt="" width="20" height="20">
+            <span>exocomp</span>
+          </p>
+          <p>One control plane binary for solo homelabs and small ops teams running Ansible, OpenTofu, encrypted secrets, and cold backups.</p>
+          <div class="footer-meta">
+            <span>v0.6.0</span>
+            <a href="https://github.com/agync/exocomp/blob/main/LICENSE">Apache-2.0</a>
+            <span>agync</span>
+          </div>
+        </div>
+
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <ul>
+            <li><a href="#route">Follow a queued run</a></li>
+            <li><a href="#surfaces">Console &amp; plan diff</a></li>
+            <li><a href="#who">Homelab to 200 hosts</a></li>
+            <li><a href="/docs/guide/comparison.html">Comparison guide</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Trust &amp; Docs</h3>
+          <ul>
+            <li><a href="/docs/security/threat-model.html">Threat model T1 to T37</a></li>
+            <li><a href="/docs/sbom/bill-of-materials.html">SBOM &amp; tool pinning</a></li>
+            <li><a href="/docs/guide/brownfield-adoption.html">Bring an Ansible repo</a></li>
+            <li><a href="/docs/guide/small-team.html">Small-team governance</a></li>
+            <li><a href="/docs/operations/release-stability.html">Release stability</a></li>
+            <li><a href="/docs/decisions/0028-single-trust-domain-and-solo-default.html">ADR 0028 — trust domain</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Project</h3>
+          <ul>
+            <li><a href="/docs/">Documentation</a></li>
+            <li><a href="/docs/guide/quickstart.html">5-minute quickstart</a></li>
+            <li><a href="https://github.com/agync/exocomp">GitHub repository</a></li>
+            <li><a href="https://github.com/agync/exocomp/releases">Releases &amp; checksums</a></li>
+            <li><a href="https://github.com/agync/exocomp/blob/main/SECURITY.md">Security policy</a></li>
+          </ul>
+        </div>
       </div>
 
-      <div class="footer-col">
-        <h3>Operations</h3>
-        <ul>
-          <li><a href="/docs/operations/bootstrap.html">Bootstrap</a></li>
-          <li><a href="/docs/operations/disaster-recovery.html">Disaster recovery</a></li>
-          <li><a href="/docs/operations/drain-mode.html">Planned reboots</a></li>
-          <li><a href="/docs/operations/upgrade.html">Upgrades</a></li>
-          <li><a href="/docs/operations/failover.html">Cold standby</a></li>
-          <li><a href="/docs/operations/api.html">API reference</a></li>
-        </ul>
+      <div class="footer-bottom">
+        <span>Apache-2.0 · Community-supported</span>
+        <span>Zero telemetry, no cookies, self-hosted fonts</span>
       </div>
-
-      <div class="footer-col">
-        <h3>Design</h3>
-        <ul>
-          <li><a href="/docs/design/gallery.html">Visual gallery</a></li>
-          <li><a href="/docs/design/INVARIANTS.html">Design invariants</a></li>
-          <li><a href="/docs/design/web-system.html">Web system</a></li>
-          <li><a href="/docs/design/tui-system.html">Terminal UI</a></li>
-          <li><a href="/docs/architecture/overview.html">Architecture</a></li>
-          <li><a href="/docs/decisions/index.html">Decisions</a></li>
-        </ul>
-      </div>
-    </div>
-
-    <div class="wrap footer-bottom">
-      <span>© 2026 exocomp · Apache-2.0</span>
-      <span>Built for one operator's homelab.</span>
     </div>
   </footer>
 
-  <script src="/js/main.js"></script>
+  <script src="js/main.js"></script>
 </body>
 </html>
