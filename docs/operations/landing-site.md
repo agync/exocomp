@@ -24,6 +24,18 @@ hand-edited. The render copies the pinned mermaid runtime into `dist/docs/vendor
 this bundle has diagrams and a render that would fall back to a public CDN is an error
 rather than a quiet downgrade.
 
+## Static assets and self-hosted fonts
+
+- **Self-hosted fonts (`site/assets/fonts/`):** `ibm-plex-sans-400.woff2`,
+  `ibm-plex-sans-600.woff2`, and `jetbrains-mono-variable.woff2` are served locally via
+  `@font-face` in `site/styles/main.css` and `site/assets/social-preview.html`. There
+  are no external font requests, and `site/_headers` locks `font-src` to `'self'`.
+- **Screenshots and cropped plates (`site/assets/screenshots/`):** the full Console
+  captures (`dashboard-dark.webp`, `dashboard-light.webp`) and the cropped focus plates
+  (`crop-plan-diff.webp`, `crop-self-care.webp`, `crop-job-log.webp`) are copied into
+  `dist/assets/screenshots/`. `site/assets/social-preview.webp` (`1280x640`, rendered from
+  `site/assets/social-preview.html`) is copied to `dist/assets/social-preview.webp`.
+
 ## Two renderers, one output
 
 `site/build.sh` renders with whichever of these is available:

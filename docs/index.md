@@ -4,23 +4,28 @@ okf_version: "0.2"
 
 # exocomp knowledge base
 
-**exocomp** is a homelab control plane: one Go binary (`exocompd`) — running as a systemd
-host service or rootless container — that owns state, sequencing, keys, and recovery,
-shelling out to pinned tools (`ansible-core`, `opentofu`, `restic`, `sops`, `age`, `git`) for
-everything else.
+**exocomp** is a self-hosted Ansible and OpenTofu control plane in one Go binary
+(`exocompd`) — running as a systemd host service or rootless container — that owns state,
+sequencing, keys, and recovery, shelling out to pinned tools (`ansible-core`, `opentofu`,
+`restic`, `sops`, `age`, `git`) for everything else.
 
-Scale is one operator and a handful of hosts. Two constraints rule every decision here:
-**trivial bootstrap** and **trivial disaster recovery**.
+It runs with zero setup ceremony for a solo homelabber, scales to teams of 2–10 admins with
+named bearer tokens and four-eyes approvals, and works in airgapped or regulated sites
+under one trust domain per daemon. Two constraints rule every decision here: **trivial
+bootstrap** and **trivial disaster recovery**.
 
 ---
 
 ## 1. User guide (front and center)
 
-Task-oriented workflows and step-by-step guides for everyday homelab management — [guide/index.md](guide/index.md).
+Task-oriented workflows and step-by-step guides — [guide/index.md](guide/index.md).
 
 | Guide | Covers |
 |---|---|
 | [Quickstart](guide/quickstart.md) | 15-minute quickstart: Quadlet deployment, first-run wizard, and printing the recovery card |
+| [Brownfield adoption](guide/brownfield-adoption.md) | Adopting existing Ansible and OpenTofu repositories incrementally without leaving Git |
+| [Small ops teams](guide/small-team.md) | Named bearer tokens, actor attribution, and four-eyes approvals for teams of 2–10 admins |
+| [Tool comparison](guide/comparison.md) | Where exocomp replaces AWX, Semaphore, or Terraform Cloud / Atlantis, and where it stops |
 | [Sources and inventory](guide/sources.md) | Registering Git repositories, local directories, SSH fleet keys, and auto-onboarding hosts |
 | [Ansible automation](guide/ansible.md) | Running playbooks, ad-hoc execution, `--egress` and source-default API egress, and `--check` config drift |
 | [OpenTofu infrastructure](guide/opentofu.md) | Workspaces, native SQLite HTTP state backend, plan diffs, CEL policies, and sealed outputs |
@@ -74,6 +79,7 @@ Day-2 production operations, node-zero deployment, disaster recovery drills, and
 | [Running the daemon](operations/serve.md) | `exocomp serve` flags, process lifecycle, signal handling, and single-instance locks |
 | [Planned reboot & drain mode](operations/drain-mode.md) | `exocomp drain` — cordoning the daemon, draining in-flight jobs, and reboot safety |
 | [Upgrade and rollback](operations/upgrade.md) | Zero-sudo upgrade choreography: mandatory pre-upgrade snapshots, binary swap, rollback |
+| [Release stability](operations/release-stability.md) | Pre-1.0 compatibility policy, schema migration posture, and upgrade boundaries |
 | [Containers and derived images](operations/containers.md) | Shipped OCI image, offline builds, and derived `FROM exocomp` custom containers |
 | [Disaster recovery](operations/disaster-recovery.md) | The 3 backup legs (NAS/S3/Git), recovery kit, and restoring onto a dead host |
 | [Cold-standby failover](operations/failover.md) | Replicated store takeover, Litestream fast-forward, and split-brain active lease guards |
@@ -103,7 +109,8 @@ Foundational architectural design and immutable decisions — [architecture/inde
 - [Execution driver](architecture/execution.md): Sandbox tiers (`disabled`, `enforcing` with `nono`, `container`).
 - [Platform contract](architecture/platform-contract.md): Support tiers for systemd, Podman, and SELinux enforcing.
 - [Reactive layer](architecture/reactive.md): CEL evaluation, guardrails, and ledger ordering.
-- [Decision records 0001–0022](decisions/index.md): Foundational architecture decision records.
+- [Decision 0028 — Single trust domain and solo default](decisions/0028-single-trust-domain-and-solo-default.md): Why the solo-homelab default stays zero-ceremony and one daemon maps to one trust domain.
+- [Decision records](decisions/index.md): Foundational architecture decision records.
 
 ---
 
