@@ -1819,3 +1819,48 @@ func TestWorkspaceBackendRevealRefusalCopy(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkspaceWriteRecordsWebFace proves browser workspace mutations (plan,
+// fresh apply, destroy) attribute the enqueued job to the web face ("via web")
+// rather than defaulting to "via api".
+func TestWorkspaceWriteRecordsWebFace(t *testing.T) {
+	h := newHarness(t)
+	ts := httptest.NewServer(h.server.Handler())
+	defer ts.Close()
+	h.seedWorkspace(t, "web")
+	op := h.mint(t, "laptop", "operator")
+	client := login(t, ts.URL, op)
+
+	cases := []struct {
+		name string
+		path string
+		form url.Values
+	}{
+		{name: "plan", path: "/workspaces/web/plan", form: url.Values{}},
+		{name: "apply", path: "/workspaces/web/apply", form: url.Values{}},
+		{name: "destroy", path: "/workspaces/web/destroy", form: url.Values{"confirmed": {"1"}}},
+	}
+	for _, tc := range cases {
+		resp := postForm(t, client, ts.URL+tc.path, tc.form, nil)
+		loc := resp.Header.Get("Location")
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s status = %d, want 303", tc.name, resp.StatusCode)
+		}
+		idStr := strings.TrimPrefix(loc, "/jobs/")
+		jobID, err := strconv.ParseInt(idStr, 10, 64)
+		if err != nil {
+			t.Fatalf("%s redirect %q missing job id: %v", tc.name, loc, err)
+		}
+		ev, payload, found := findActorEvent(t, h, jobID)
+		if !found {
+			t.Fatalf("%s job %d missing actor event", tc.name, jobID)
+		}
+		if !strings.Contains(ev.Msg, "via web") {
+			t.Errorf("%s actor event msg = %q, want \"via web\"", tc.name, ev.Msg)
+		}
+		if payload.Face != "web" {
+			t.Errorf("%s actor payload face = %q, want \"web\"", tc.name, payload.Face)
+		}
+	}
+}
