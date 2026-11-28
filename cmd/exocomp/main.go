@@ -80,7 +80,7 @@ func assignCommandGroups(root *cobra.Command) {
 		"host": "fleet", "ssh-serve": "fleet", "bootstrap": "fleet", "provision": "fleet", "handoff": "fleet",
 		"backup": "backup", "restore": "backup", "rollback": "backup", "litestream": "backup",
 		"serve": "ops", "doctor": "ops", "setup": "ops", "upgrade": "ops", "drain": "ops",
-		"init": "ops", "web": "ops", "tui": "ops", "runner": "ops",
+		"init": "ops", "web": "ops", "tui": "ops", "runner": "ops", "audit": "ops",
 	}
 	for _, c := range root.Commands() {
 		if gid, ok := byName[c.Name()]; ok {
