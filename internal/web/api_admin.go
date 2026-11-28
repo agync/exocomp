@@ -178,6 +178,12 @@ func (s *Server) apiSourceAdd(w http.ResponseWriter, r *http.Request) {
 			s.adminFail(w, err)
 			return
 		}
+		if err := s.recordAPIAudit(r, "create", "source", created.Name, map[string]any{
+			"kind": created.Kind, "writable": created.Writable, "signed": created.Signed,
+		}); err != nil {
+			s.apiFail(w, err)
+			return
+		}
 		s.log.Info("api: source add-path", "source", req.Name, "writable", req.Writable, "by", actorFromRequest(r).Name)
 		s.apiSuccess(w, kindSourceAdded, sourceAddedView{Source: sourceView(created)})
 		return
@@ -204,6 +210,12 @@ func (s *Server) apiSourceAdd(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	if err := s.recordAPIAudit(r, "create", "source", created.Name, map[string]any{
+		"kind": created.Kind, "ref": created.Ref, "signed": created.Signed,
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: source add-git", "source", req.Name, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSourceAdded, sourceAddedView{Source: sourceView(created), PublicKey: publicKey})
 }
@@ -227,6 +239,12 @@ func (s *Server) apiSourceRm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	purged := s.purgeSourceCaches(r.Context(), src)
+	if err := s.recordAPIAudit(r, "delete", "source", name, map[string]any{
+		"kind": src.Kind, "caches_removed": purged,
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: source rm", "source", name, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSourceRemoved, sourceRemovedView{Name: name, CachesRemoved: purged})
 }
@@ -273,6 +291,12 @@ func (s *Server) apiSourceSync(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	if err := s.recordAPIAudit(r, "sync", "source", name, map[string]any{
+		"ref": res.Ref, "sha": res.SHA,
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: source synced", "source", name, "ref", res.Ref, "sha", res.SHA, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSourceSynced, sourceSyncedView{Name: name, Ref: res.Ref, SHA: res.SHA})
 }
@@ -294,6 +318,12 @@ func (s *Server) apiSourceEgress(w http.ResponseWriter, r *http.Request) {
 	updated, err := s.store.SetSourceEgressPorts(r.Context(), src.ID, req.Ports)
 	if err != nil {
 		s.adminFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "set_egress", "source", src.Name, map[string]any{
+		"ports": updated.ExtraEgressPorts,
+	}); err != nil {
+		s.apiFail(w, err)
 		return
 	}
 	s.log.Info("api: source egress", "source", src.Name, "ports", joinPorts(updated.ExtraEgressPorts, ","),
@@ -326,6 +356,12 @@ func (s *Server) apiSourceRunSecrets(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.adminFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "set_run_secrets", "source", src.Name, map[string]any{
+		"binding": updated.DefaultRunSecrets,
+	}); err != nil {
+		s.apiFail(w, err)
 		return
 	}
 	s.log.Info("api: source run-secrets", "source", src.Name, "binding", updated.DefaultRunSecrets,
@@ -408,10 +444,19 @@ func (s *Server) apiSecretAdd(w http.ResponseWriter, r *http.Request) {
 		s.adminFail(w, err)
 		return
 	}
+	exp := formatExpiresAt(res.Row.ExpiresAt)
+	summary := map[string]any{"kind": res.Row.Kind, "source": res.Row.Source, "bytes": res.Bytes}
+	if exp != "" {
+		summary["expires_at"] = exp
+	}
+	if err := s.recordAPIAudit(r, "create", "secret", res.Row.Name, summary); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: secret add", "secret", req.Name, "kind", req.Kind, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSecretSealed, secretSealedView{
 		Name: res.Row.Name, Kind: res.Row.Kind, Source: res.Row.Source, Bytes: res.Bytes,
-		ExpiresAt: formatExpiresAt(res.Row.ExpiresAt),
+		ExpiresAt: exp,
 	})
 }
 
@@ -458,10 +503,22 @@ func (s *Server) apiSecretReplace(w http.ResponseWriter, r *http.Request) {
 		s.adminFail(w, err)
 		return
 	}
+	exp := formatExpiresAt(res.ExpiresAt)
+	summary := map[string]any{"rotated": res.Rotated, "regenerated": res.Regenerated, "bytes": res.Bytes}
+	if res.SetExpiry {
+		summary["set_expiry"] = true
+		if exp != "" {
+			summary["expires_at"] = exp
+		}
+	}
+	if err := s.recordAPIAudit(r, "replace", "secret", res.Name, summary); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: secret replace", "secret", name, "rotated", res.Rotated, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSecretReplaced, secretReplacedView{
 		Name: res.Name, Rotated: res.Rotated, Regenerated: res.Regenerated, Bytes: res.Bytes,
-		SetExpiry: res.SetExpiry, ExpiresAt: formatExpiresAt(res.ExpiresAt),
+		SetExpiry: res.SetExpiry, ExpiresAt: exp,
 	})
 }
 
@@ -495,6 +552,12 @@ func (s *Server) apiSecretRm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteSecret(r.Context(), name); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "secret", name, map[string]any{
+		"forced_bindings": len(refs),
+	}); err != nil {
 		s.apiFail(w, err)
 		return
 	}
@@ -595,6 +658,12 @@ func (s *Server) apiRunSecretAdd(w http.ResponseWriter, r *http.Request) {
 		s.adminFail(w, err)
 		return
 	}
+	if err := s.recordAPIAudit(r, "bind", "run_secret", binding, map[string]any{
+		"env_name": pair.EnvName, "secret": pair.SecretName,
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: run-secret add", "binding", binding, "env", pair.EnvName, "secret", pair.SecretName,
 		"by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindRunSecretBound, runSecretPairView{Binding: pair.Binding, EnvName: pair.EnvName, Secret: pair.SecretName})
@@ -609,6 +678,10 @@ func (s *Server) apiRunSecretRm(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.DeleteRunSecretBinding(r.Context(), binding); err != nil {
 		s.adminFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "run_secret", binding, nil); err != nil {
+		s.apiFail(w, err)
 		return
 	}
 	s.log.Info("api: run-secret rm", "binding", binding, "by", actorFromRequest(r).Name)

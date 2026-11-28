@@ -80,6 +80,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/runners/{name}", s.apiAuth(s.apiRunnerGet))
 	mux.HandleFunc("GET /api/v1/backups", s.apiAuth(s.apiBackups))
 	mux.HandleFunc("GET /api/v1/health", s.apiAuth(s.apiHealth))
+	mux.HandleFunc("GET /api/v1/audit", s.apiAuth(s.apiAudit))
 	s.registerWriteAPI(mux)
 	s.registerAdminAPI(mux)
 	s.registerAutomationAPI(mux)

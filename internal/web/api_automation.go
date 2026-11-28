@@ -107,6 +107,14 @@ func (s *Server) apiScheduleAdd(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	schedSummary := map[string]any{"kind": created.Kind, "cron": created.CronExpr}
+	if created.Args.Source != "" {
+		schedSummary["source"] = created.Args.Source
+	}
+	if err := s.recordAPIAudit(r, "create", "schedule", created.Name, schedSummary); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: schedule add", "schedule", created.Name, "kind", created.Kind, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSchedule, view)
 }
@@ -114,6 +122,10 @@ func (s *Server) apiScheduleAdd(w http.ResponseWriter, r *http.Request) {
 func (s *Server) apiScheduleRm(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := s.store.DeleteSchedule(r.Context(), name); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "schedule", name, nil); err != nil {
 		s.apiFail(w, err)
 		return
 	}
@@ -130,6 +142,14 @@ func (s *Server) apiScheduleSetEnabled(enabled bool) http.HandlerFunc {
 		}
 		view, err := s.scheduleView(r, name)
 		if err != nil {
+			s.apiFail(w, err)
+			return
+		}
+		action := "disable"
+		if enabled {
+			action = "enable"
+		}
+		if err := s.recordAPIAudit(r, action, "schedule", name, nil); err != nil {
 			s.apiFail(w, err)
 			return
 		}
@@ -215,6 +235,14 @@ func (s *Server) apiRuleAdd(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	ruleSummary := map[string]any{"action_kind": created.ActionKind, "require_approval": created.RequireApproval}
+	if created.SourceFilter != "" {
+		ruleSummary["source_filter"] = created.SourceFilter
+	}
+	if err := s.recordAPIAudit(r, "create", "rule", created.Name, ruleSummary); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.log.Info("api: rule add", "rule", created.Name, "action", created.ActionKind, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindRule, view)
 }
@@ -222,6 +250,10 @@ func (s *Server) apiRuleAdd(w http.ResponseWriter, r *http.Request) {
 func (s *Server) apiRuleRm(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := s.store.DeleteRule(r.Context(), name); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "rule", name, nil); err != nil {
 		s.apiFail(w, err)
 		return
 	}
@@ -238,6 +270,14 @@ func (s *Server) apiRuleSetEnabled(enabled bool) http.HandlerFunc {
 		}
 		view, err := s.ruleView(r, name)
 		if err != nil {
+			s.apiFail(w, err)
+			return
+		}
+		action := "disable"
+		if enabled {
+			action = "enable"
+		}
+		if err := s.recordAPIAudit(r, action, "rule", name, nil); err != nil {
 			s.apiFail(w, err)
 			return
 		}

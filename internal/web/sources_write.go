@@ -661,6 +661,7 @@ func (s *Server) purgeSourceCaches(ctx context.Context, src store.Source) bool {
 	}
 	if err := deps.RemoveProjectCaches(s.dataDir, loc.Root); err != nil {
 		s.log.Warn("web: source rm: purge caches failed", "source", src.Name, "error", err)
+		return false
 	}
 	return true
 }
