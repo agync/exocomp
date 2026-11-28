@@ -113,6 +113,7 @@ Playbooks, tofu, and their dependencies are untrusted-source-derived until prove
 | T7 | A `--signed` ref gate falling back to ambient host git config when `allowed_signers` is empty accepts an attacker-signed ref. | `--signed` fails closed with no exocomp-owned allowed-signers and never consults ambient git config; `source add --signed` refuses at add time without `--allowed-signers`/`--signer`; verification is pinned to ssh signature format. |
 | T8 | A pyproject dependency specifier passed as raw argv to `uv` allows flag injection (`--index-url=…`, `-e /etc`). | A specifier beginning with `-` is refused at parse; accepted specifiers reach `uv` only after `--`. |
 | T9 | Git source-sync using trust-on-first-use for the forge host key (the `known_hosts` pin of Decision 0010 never applied) allows a first-sync MITM. | An `ssh://` source pins the forge host key from the recorded `known_host` store: strict verification when the key is recorded, a host-key mismatch fails the sync. |
+| T38 | Writing the fleet SSH private key (`fleet/ssh`) to disk per job leaves plaintext key material on disk (or in job output), and unpinned Ansible target SSH connections accept a MITM or changed host key. | `fleet/ssh` is unsealed in memory and served only through an in-process per-job `ssh-agent` (`a.sock`, `0600`) inside the sandbox-granted private directory (`SSH_AUTH_SOCK`), never written to disk; the copied key buffer is zeroed after parsing, key lines are scrubbed by the run redactor, and `fleet/ssh` loading is skipped whenever `Spec.SSHIdentityFiles` (`--ssh-identity`) is declared. Recorded `known_host` entries are written (`0400`) to `known_hosts` inside the private directory and supplied through `ANSIBLE_SSH_ARGS` with any conflicting `StrictHostKeyChecking` option stripped before enforcing `StrictHostKeyChecking=yes`; a caller-provided `UserKnownHostsFile` overrides the recorded path. |
 
 **Accepted residuals.**
 
@@ -190,6 +191,11 @@ Playbooks, tofu, and their dependencies are untrusted-source-derived until prove
   first — an ssh identity grant (`--ssh-identity`), or reaching a self-host target over SSH
   (ssh-to-self) — and names `--privileged` only as the last resort, so the escape hatch is not the
   path of least resistance. An untrusted playbook must not be run privileged.
+- **Per-job SSH agent socket inside the sandbox —** `a.sock` is a pathname `AF_UNIX` socket
+  under the job's `0700` private directory, which Landlock permits the job's `ssh` client to
+  connect to. A process inside that single job's tree can request SSH challenge signatures from
+  `fleet/ssh` while the job runs; the agent protocol never exports private key bytes, the socket
+  and key are removed when the job ends, and `--ssh-identity` runs omit `fleet/ssh` altogether.
 
 ## Reactive engine and approvals
 

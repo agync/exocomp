@@ -216,16 +216,20 @@ any `--run-secrets` set, so the plugin authenticates under the sandbox. `playboo
 
 ## Managed-host SSH — fleet key, onboarding, known_hosts
 
-> **v1 runtime status.** The fleet key is generated, sealed, and its public half
-> printed, and `host onboard` records each host's key into a backed-up
-> `known_host` store — but a run does **not yet** load the fleet key into a
-> per-job ssh-agent or verify against the recorded `known_hosts`. For v1, give a
-> play its connection credentials the ordinary Ansible way: a vaulted
-> `ansible_ssh_private_key_file` or `ansible_password` in `group_vars` (the
-> secret lives in the repo vault, decrypted by the registered vault-id). The
-> agent-load + `known_hosts` verification runtime is v1.1.
+exocomp holds one ed25519 **fleet key** (`fleet/ssh`, kind `fleet-ssh-key`) sealed in the
+envelope, plus a backed-up `known_host` store. When `fleet/ssh` is present and a daemon-run
+Ansible job declares no `--ssh-identity`, the driver unseals the key in memory (never written
+to disk), zeroes the copied PEM buffer after parsing, serves it from an in-process per-job
+`ssh-agent` on `a.sock` (`0600`) inside the sandbox-granted private directory (`SSH_AUTH_SOCK`),
+scrubs any matching key lines via the run's redactor, and closes and removes the socket when
+the run exits. When `known_host` rows exist, the driver writes `known_hosts` (`0400`) inside
+the per-job private directory and appends `-o UserKnownHostsFile=<path> -o StrictHostKeyChecking=yes`
+to `ANSIBLE_SSH_ARGS` (preserving existing `ANSIBLE_SSH_ARGS` entries, and skipping
+`UserKnownHostsFile` only if the caller already passed it in `ANSIBLE_SSH_ARGS`). When neither
+`fleet/ssh` nor `known_host` rows exist, nothing is injected — solo homelabs running with
+vaulted `ansible_password` or repo keys work unchanged.
 
-exocomp holds one ed25519 **fleet key** sealed in the envelope. Onboard a host with:
+Onboard a host with:
 
 ```
 exocomp host onboard node0 node1
@@ -294,12 +298,13 @@ nothing for you.
    key into `~/.ssh/authorized_keys` for the target nodes, or pre-stage it out
    of band. The `host onboard` runbook authorizes the fleet public key only.
 
-5. **Host verification still rides on v1's caveat.** exocomp records each host key
-   during `host onboard` and backs it up, but does **not** yet wire the recorded
-   `known_hosts` into a run or load the fleet (or any other) key into a
-   per-job ssh-agent (v1.1). Until then a run connects with whatever its
-   inventory, vaulted variables, or `--ssh-identity` path declares, and Ansible's
-   own `host_key_checking` applies. Do not assume a recorded pin is enforced.
+5. **Per-job fleet key isolation and host verification.** Setting `--ssh-identity` skips
+   loading `fleet/ssh` into the per-job `ssh-agent`; caller-supplied SSH options and
+   identities remain in effect. Recorded `known_host` entries still apply
+   (`UserKnownHostsFile` unless already explicitly set in `ANSIBLE_SSH_ARGS`, plus
+   `StrictHostKeyChecking=yes` overriding any conflicting `StrictHostKeyChecking`
+   option); if no `known_host` rows are recorded, Ansible's own `host_key_checking`
+   applies.
 
 The combination above is the documented escape hatch for a dedicated key today;
 there is no `exocomp source add --ssh-key` or secret-to-file promotion step that
