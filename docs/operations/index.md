@@ -30,4 +30,8 @@ For everyday task workflows (running playbooks, OpenTofu, checks), see the [User
 
 ## Reference specifications
 
+| Reference | Description |
+|---|---|
+| [Release and stability contract](release-stability.md) | Pre-1.0 `0.x` cadence, CI `-race` and e2e gates, forward-only SQLite migrations, pinned `schema_version: 1` wire envelope, and `1.0` criteria |
+
 For full API and CLI references, see the [Technical reference](../reference/index.md).
