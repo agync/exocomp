@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -101,6 +102,13 @@ type Options struct {
 	// SSHIdentityAllow are the ssh identity files a playbook run enqueued on
 	// this face may ask to read, validated by serve. Empty refuses every ask.
 	SSHIdentityAllow []string
+
+	// SSE stream caps. Zero leaves the Pi defaults in place (8 total, 4 per
+	// token for both job tails and approval streams).
+	MaxJobStreams              int
+	MaxJobStreamsPerToken      int
+	MaxApprovalStreams         int
+	MaxApprovalStreamsPerToken int
 }
 
 // Server is the browser UI and phone approval surface. It reads the store
@@ -162,10 +170,12 @@ type Server struct {
 	// otherwise multiply that contention without bound. A stream is refused with
 	// 503 once maxApprovalStreams are live; it is a guard, not a ledger — a
 	// process restart resets it and nothing audits it.
-	approvalStreams atomic.Int64
+	approvalStreams            atomic.Int64
+	maxApprovalStreams         int
+	maxApprovalStreamsPerToken int
 	// approvalStreamsByToken counts attached streams per token id under
-	// approvalStreamsMu, so one identity cannot hold every slot (4 per token,
-	// 8 total) and a readonly session cannot starve an operator's stream.
+	// approvalStreamsMu, so one identity cannot hold every slot (default 4 per
+	// token, 8 total) and a readonly session cannot starve an operator's stream.
 	approvalStreamsMu      sync.Mutex
 	approvalStreamsByToken map[int64]int
 	// jobStreams counts the attached job-event tails, each polling
@@ -173,9 +183,11 @@ type Server struct {
 	// contention as approvalStreams, worse per stream, so the same cap shape:
 	// refused with 503 once maxJobStreams are live, and a per-token sub-cap so
 	// one identity cannot hold every slot.
-	jobStreams atomic.Int64
+	jobStreams            atomic.Int64
+	maxJobStreams         int
+	maxJobStreamsPerToken int
 	// jobStreamsByToken counts attached job tails per token id under
-	// jobStreamsMu (4 per token, 8 total).
+	// jobStreamsMu (default 4 per token, 8 total).
 	jobStreamsMu      sync.Mutex
 	jobStreamsByToken map[int64]int
 	// listApprovals lists the pending approvals for the /approvals render. It
@@ -226,31 +238,47 @@ func New(opts Options) (*Server, error) {
 	if clock == nil {
 		clock = func() time.Time { return time.Now().UTC() }
 	}
+	maxJobTotal, maxJobPerToken, err := resolveStreamCapPair(
+		"max job streams", opts.MaxJobStreams, opts.MaxJobStreamsPerToken,
+		DefaultMaxJobStreams, DefaultMaxJobStreamsPerToken)
+	if err != nil {
+		return nil, err
+	}
+	maxAppTotal, maxAppPerToken, err := resolveStreamCapPair(
+		"max approval streams", opts.MaxApprovalStreams, opts.MaxApprovalStreamsPerToken,
+		DefaultMaxApprovalStreams, DefaultMaxApprovalStreamsPerToken)
+	if err != nil {
+		return nil, err
+	}
 	srv := &Server{
-		store:                  opts.Store,
-		deriver:                opts.Deriver,
-		decider:                opts.Decider,
-		engine:                 opts.Engine,
-		plans:                  opts.Plans,
-		maint:                  opts.Maint,
-		ntfy:                   opts.Ntfy,
-		sealer:                 opts.Sealer,
-		redactor:               opts.Redactor,
-		insecure:               opts.Insecure,
-		fingerprint:            opts.Fingerprint,
-		version:                opts.Version,
-		dataDir:                opts.DataDir,
-		sshIdentityAllow:       opts.SSHIdentityAllow,
-		base:                   base,
-		log:                    log,
-		clock:                  clock,
-		heartbeat:              approvalsStreamHeartbeat,
-		streamStop:             make(chan struct{}),
-		kdf:                    newKDFGate(),
-		fails:                  newFailGate(),
-		verify:                 verifySecret,
-		approvalStreamsByToken: make(map[int64]int),
-		jobStreamsByToken:      make(map[int64]int),
+		store:                      opts.Store,
+		deriver:                    opts.Deriver,
+		decider:                    opts.Decider,
+		engine:                     opts.Engine,
+		plans:                      opts.Plans,
+		maint:                      opts.Maint,
+		ntfy:                       opts.Ntfy,
+		sealer:                     opts.Sealer,
+		redactor:                   opts.Redactor,
+		insecure:                   opts.Insecure,
+		fingerprint:                opts.Fingerprint,
+		version:                    opts.Version,
+		dataDir:                    opts.DataDir,
+		sshIdentityAllow:           opts.SSHIdentityAllow,
+		base:                       base,
+		log:                        log,
+		clock:                      clock,
+		heartbeat:                  approvalsStreamHeartbeat,
+		streamStop:                 make(chan struct{}),
+		kdf:                        newKDFGate(),
+		fails:                      newFailGate(),
+		verify:                     verifySecret,
+		maxApprovalStreams:         maxAppTotal,
+		maxApprovalStreamsPerToken: maxAppPerToken,
+		approvalStreamsByToken:     make(map[int64]int),
+		maxJobStreams:              maxJobTotal,
+		maxJobStreamsPerToken:      maxJobPerToken,
+		jobStreamsByToken:          make(map[int64]int),
 	}
 	srv.planArtifactsFor = srv.store.ListPlanArtifacts
 	srv.listApprovals = srv.store.ListApprovals
@@ -269,6 +297,28 @@ func New(opts Options) (*Server, error) {
 	// so a test clock keeps it deterministic.
 	srv.startedAt = srv.clock()
 	return srv, nil
+}
+
+func resolveStreamCapPair(name string, total, perToken, defTotal, defPerToken int) (int, int, error) {
+	if total < 0 || total > MaxStreamCap {
+		return 0, 0, fmt.Errorf("web: %s must be between 1 and %d (got %d)", name, MaxStreamCap, total)
+	}
+	if perToken < 0 || perToken > MaxStreamCap {
+		return 0, 0, fmt.Errorf("web: %s per token must be between 1 and %d (got %d)", name, MaxStreamCap, perToken)
+	}
+	if total == 0 {
+		total = defTotal
+	}
+	if perToken == 0 {
+		perToken = defPerToken
+		if perToken > total {
+			perToken = total
+		}
+	}
+	if perToken > total {
+		return 0, 0, fmt.Errorf("web: %s per token (%d) exceeds total (%d)", name, perToken, total)
+	}
+	return total, perToken, nil
 }
 
 func (s *Server) now() time.Time { return s.clock().UTC() }
