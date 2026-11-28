@@ -159,6 +159,13 @@ func (w *webSurface) Shutdown(ctx context.Context) error {
 	return nil
 }
 
+type streamCaps struct {
+	maxJobStreams              int
+	maxJobStreamsPerToken      int
+	maxApprovalStreams         int
+	maxApprovalStreamsPerToken int
+}
+
 // startWebSurface builds and starts the LAN web listener sharing st/env and
 // deciding approvals through decider. It runs the Decision 0009 bind guard first: a
 // non-loopback address refuses to bind without an active token, and
@@ -170,6 +177,12 @@ func (w *webSurface) Shutdown(ctx context.Context) error {
 func startWebSurface(ctx context.Context, st *store.Store, env *secrets.Envelope, dir string,
 	decider web.Decider, maint web.Maintenance, ntfy web.NtfyDriver, basePath, addr string, insecure bool,
 	identityAllow []string, warn io.Writer) (*webSurface, error) {
+	return startWebSurfaceWithCaps(ctx, st, env, dir, decider, maint, ntfy, basePath, addr, insecure, identityAllow, streamCaps{}, warn)
+}
+
+func startWebSurfaceWithCaps(ctx context.Context, st *store.Store, env *secrets.Envelope, dir string,
+	decider web.Decider, maint web.Maintenance, ntfy web.NtfyDriver, basePath, addr string, insecure bool,
+	identityAllow []string, caps streamCaps, warn io.Writer) (*webSurface, error) {
 	guardWarn, err := web.RequireTokenForBind(ctx, st, addr, insecure, time.Now().UTC())
 	if err != nil {
 		return nil, err
@@ -210,7 +223,11 @@ func startWebSurface(ctx context.Context, st *store.Store, env *secrets.Envelope
 		DataDir:     dir,
 		BasePath:    basePath,
 
-		SSHIdentityAllow: identityAllow,
+		SSHIdentityAllow:           identityAllow,
+		MaxJobStreams:              caps.maxJobStreams,
+		MaxJobStreamsPerToken:      caps.maxJobStreamsPerToken,
+		MaxApprovalStreams:         caps.maxApprovalStreams,
+		MaxApprovalStreamsPerToken: caps.maxApprovalStreamsPerToken,
 	})
 	if err != nil {
 		return nil, err
