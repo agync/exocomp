@@ -140,7 +140,10 @@ fully in [playbook run flags](../operations/playbook-run.md) and
 [running the daemon](../operations/serve.md). A run cannot read `~/.ssh` or any
 directory, only the exact named file(s).
 
-Note that in v1 the recorded `known_hosts` is **not yet enforced** by a run and the
-fleet (or any other) key is **not yet loaded into a per-job ssh-agent** (v1.1). Until
-then Ansible's own connection settings apply. See
-[Managed-host SSH in operations/sources.md](../operations/sources.md).
+For daemon-queued jobs without `--ssh-identity`, exocomp loads the sealed `fleet/ssh`
+key from memory into a per-job `ssh-agent` (`SSH_AUTH_SOCK`, zero private key bytes on disk)
+and verifies target hosts strictly against recorded `known_hosts` entries via
+`ANSIBLE_SSH_ARGS` (`UserKnownHostsFile` + `StrictHostKeyChecking=yes`). Setting
+`--ssh-identity` suppresses `fleet/ssh` agent loading to isolate the run to its declared
+key; if neither `fleet/ssh` nor `known_hosts` is configured, runs proceed without injecting
+either. See [Managed-host SSH in operations/sources.md](../operations/sources.md#managed-host-ssh--fleet-key-onboarding-known_hosts).

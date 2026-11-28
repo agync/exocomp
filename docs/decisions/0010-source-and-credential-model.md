@@ -8,7 +8,7 @@ tags: [decision, sources, credentials]
 
 # Decision 0010 — Source and credential model (git-centric, real usage)
 
-Status: accepted · 2026-08-22 · amended 2026-08-25 (source-kind collapse, see addendum)
+Status: accepted · 2026-08-22 · amended 2026-08-25 (source-kind collapse) · amended 2026-11-28 (fleet SSH agent and `known_hosts` runtime, see addenda)
 
 ## Context
 
@@ -35,19 +35,17 @@ decryption, and reaching the managed fleet. Review already flagged fragments
    ansible-vault/<project>` or derives it) mapped to a `--vault-id label`.
    Multiple ids per repo (dev/prod) are first-class.
 3. **Managed-host SSH is a credential plane.** exocomp holds an ed25519 fleet
-   key sealed in the envelope. *Runtime status (v1):* the key is generated and
-   sealed and `host onboard` records each host's key into a backed-up
-   known_hosts store, but a run does not yet load the fleet key into a per-job
-   ssh-agent nor set `UserKnownHostsFile`/`StrictHostKeyChecking` from that
-   store — the v1 connection path is a vaulted `ansible_ssh_private_key_file` /
-   `ansible_password` in group_vars (secret in the repo vault, decrypted by the
-   envelope). The agent-load + known_hosts-verify runtime is v1.1. As designed,
-   a per-job `ssh-agent` loads it from memory
-   (never disk). Hosts are onboarded by a seeded runbook (push key, create
-   `ansible_user`, sudoers, record `known_hosts`); `known_hosts` is stored and
-   backed up. `become_pass`/`ansible_ssh_pass` come from sealed rows bound per
-   inventory group, never plaintext in the repo. Connection matrix documented
-   (Linux/SSH, network_cli, ProxyJump; non-SSH appliances out of scope).
+   key sealed in the envelope (`fleet/ssh`) and records each onboarded host's
+   key in the backed-up `known_host` store. At runtime, the daemon unseals
+   `fleet/ssh` into an in-memory per-job `ssh-agent` (`SSH_AUTH_SOCK`, never
+   written to disk) whenever `--ssh-identity` is unset, and pins non-empty
+   `known_hosts` via `ANSIBLE_SSH_ARGS` (`UserKnownHostsFile` +
+   `StrictHostKeyChecking=yes`); see the 2026-11-28 addendum below. Hosts are
+   onboarded by a seeded runbook (push key, create `ansible_user`, sudoers,
+   record `known_hosts`); `known_hosts` is stored and backed up.
+   `become_pass`/`ansible_ssh_pass` come from sealed rows bound per inventory
+   group, never plaintext in the repo. Connection matrix documented (Linux/SSH,
+   network_cli, ProxyJump; non-SSH appliances out of scope).
 4. **Run** executes from the synced checkout with the vault-id, the fleet key,
    sandboxed, redacted, through the one queue.
 
@@ -116,3 +114,27 @@ Migration 0027 rebuilds the `source` table, narrowing the kind CHECK to
 `source` with `ON DELETE CASCADE` and foreign keys cannot be disabled inside a
 migration transaction, the rebuild renames the old table aside and rebuilds
 `inventory` too, so the cascade never fires and no inventory is lost.
+
+## Addendum — 2026-11-28: fleet SSH agent and `known_hosts` runtime
+
+The runtime loading path for credential plane 3 is now shipped in `internal/executor`
+and `cmd/exocomp`:
+
+- **In-memory per-job `ssh-agent`.** When `fleet/ssh` is sealed in the store
+  and `Spec.SSHIdentityFiles` is empty, `ansibleJobDriver` opens the sealed PEM,
+  appends it (and its lines) to the job redactor, and passes it in `AnsibleOptions.FleetSSHKey`.
+  `Ansible.Run` clones and parses the key into an in-memory `ssh/agent` keyring,
+  zeros the copied slice immediately, listens on `a.sock` (`0600`) inside the
+  sandbox-granted per-job private directory (checking the `< 108`-byte `AF_UNIX`
+  limit), exports `SSH_AUTH_SOCK`, and stops/removes the socket on exit. No
+  private key bytes touch disk. When `fleet/ssh` is absent (`store.ErrNotFound`),
+  the step is a quiet no-op so solo homelabs using vaulted or local credentials
+  remain unchanged.
+- **Strict `known_hosts` pinning.** When `known_host` rows exist, `store.RenderKnownHosts`
+  is written to `known_hosts` (`0400`) inside the per-job private directory and
+  `-o UserKnownHostsFile=<path> -o StrictHostKeyChecking=yes` is appended to
+  `ANSIBLE_SSH_ARGS` (preserving existing flags; `UserKnownHostsFile` is skipped
+  only if already specified in `ANSIBLE_SSH_ARGS`).
+- **`--ssh-identity` isolation.** Runs that declare `Spec.SSHIdentityFiles` skip
+  `FleetSSHKey` loading so the fleet key is not offered alongside a dedicated
+  per-source key.

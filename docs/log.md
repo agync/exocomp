@@ -8,6 +8,7 @@ Newest first.
 
 ## 2026-11-28
 
+- **Managed-host fleet SSH agent and `known_hosts` runtime shipped.** [Decision 0010](decisions/0010-source-and-credential-model.md#addendum--2026-11-28-fleet-ssh-agent-and-known_hosts-runtime), [Sources operations](operations/sources.md#managed-host-ssh--fleet-key-onboarding-known_hosts), [Sources guide](guide/sources.md#using-a-different-key-for-one-source), and the [threat model](security/threat-model.md#sources-and-supply-chain) replace the v1 caveat with the shipped per-job in-memory `ssh-agent` (`fleet/ssh`) and strict `UserKnownHostsFile` runtime.
 - **Landing page, README, and docs index repositioned for solo homelabs through teams of 2–10 admins.**
   [The knowledge base index](index.md) aligns its opening summary and links the new guides
   ([brownfield adoption](guide/brownfield-adoption.md), [small-team governance](guide/small-team.md),

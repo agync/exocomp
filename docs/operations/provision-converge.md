@@ -181,11 +181,10 @@ captured 2 output(s) to inventory /…/edge.json naming 0 host(s)
   out of the job's reach
   ([Decision 0005](../decisions/0005-job-sandboxing-nono.md)). Cloud VMs on port 22 with
   credentials from the vault or a run-secret are unaffected.
-- **The recorded `known_hosts` is not yet what the run verifies against.** The
-  pin is recorded and backed up; wiring it into the run as
-  `UserKnownHostsFile`, alongside loading the fleet key into a per-job ssh-agent,
-  is the Decision 0010 v1.1 runtime item. Until then the play connects with whatever
-  its inventory or vault declares.
+- **Recorded `known_hosts` and fleet keys apply at runtime.** Each Ansible run loads
+  `fleet/ssh` into its per-job `ssh-agent` (unless `--ssh-identity` is declared) and
+  verifies targets against the recorded `known_hosts` store (`UserKnownHostsFile` +
+  `StrictHostKeyChecking=yes` in `ANSIBLE_SSH_ARGS`; see [sources](sources.md#managed-host-ssh--fleet-key-onboarding-known_hosts)).
 - **The onboarding runbook needs `ansible.posix`.** Vendor it once with
   `exocomp playbook vendor --requirements requirements.yml` so the step does not
   depend on Galaxy being reachable ([offline caches](offline-caches.md)).
