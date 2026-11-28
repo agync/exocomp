@@ -60,6 +60,57 @@ process image and drains the same job table the workflow enqueues into; upgrade
 refuses while one is serving the data dir. The service restart after the swap is
 the intended handoff.
 
+### Verifying release provenance
+
+Plain `exocomp upgrade /path/to/new/exocomp` keeps solo zero-ceremony upgrades
+unchanged and runs no cryptographic verification. To fail closed before staging or
+executing a downloaded release binary, pass the checksum and Sigstore bundle
+published by `.github/workflows/release.yml`:
+
+- `exocomp` — static release binary
+- `exocomp.sha256` — `sha256sum` file
+- `exocomp.sigstore.json`, `exocomp.sha256.sigstore.json` — keyless `cosign` Sigstore bundles
+- SLSA build provenance attestation (`actions/attest-build-provenance`)
+
+Verify before staging with SHA-256 and/or Sigstore (`cosign` on `PATH`):
+
+```sh
+exocomp upgrade /path/to/exocomp \
+  --checksum /path/to/exocomp.sha256 \
+  --bundle /path/to/exocomp.sigstore.json
+```
+
+Flags:
+
+- `--checksum <path>` — verify the candidate binary against a `sha256sum` file.
+- `--bundle <path>` — verify the candidate binary against a `.sigstore.json` bundle via
+  `cosign verify-blob`.
+- `--trusted-root <path>` — pass `--offline --trusted-root <path>` to `cosign verify-blob`
+  for air-gapped hosts (requires `--bundle`).
+- `--cert-issuer` — expected OIDC certificate issuer
+  (default `https://token.actions.githubusercontent.com`).
+- `--cert-identity-regexp` — expected certificate identity regexp
+  (default `^https://github\.com/agync/exocomp/\.github/workflows/release\.yml@refs/(heads/main|tags/v[^/]+)$`).
+
+Provenance verification runs **before** `snapshot`, `stage`, and `verify`: a binary that
+fails `--checksum` or `--bundle` (or missing `cosign` when `--bundle` is supplied) is never
+copied beside the live binary and never executed for `version` or `doctor`.
+
+Air-gapped host with a local Sigstore trusted-root JSON:
+
+```sh
+exocomp upgrade /path/to/exocomp \
+  --checksum /path/to/exocomp.sha256 \
+  --bundle /path/to/exocomp.sigstore.json \
+  --trusted-root /path/to/trusted-root.json
+```
+
+To check the GitHub SLSA build provenance attestation out of band:
+
+```sh
+gh attestation verify /path/to/exocomp --repo agync/exocomp
+```
+
 ### Crash safety
 
 The swap is ordered last among the mutating steps, so:
