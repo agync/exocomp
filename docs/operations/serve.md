@@ -39,6 +39,13 @@ WARNING: workspace prod holds a stale state lock (apply by ci@lima since 2026-08
 | `--allow-ssh-identity` | none | An ssh identity key file a run enqueued with `POST /api/v1/playbooks/run` or `POST /api/v1/adhoc/run`, or a rule added with `POST /api/v1/rules`, may ask to read, repeatable. Each names one absolute path to a regular file outside the data dir and outside the paths that unwrap the DEK (the systemd credentials directory, the host-key passphrase file and the transit seal token file), never a directory, and `serve` refuses to start when one does not. A remote run that names any other file is refused. See [read grants for ssh identity files](#read-grants-for-ssh-identity-files). |
 | `--secret-staging` | `auto` | Where a run-secret staged as a file (`bootstrap run --capture-file`) lands: `auto`, `tmpfs`, or `disk`. See below. |
 | `--audit-retention` | `2160h0m0s` (90d) | How long `audit_log` rows are retained before pruning (`0` disables pruning; negative values are rejected at startup). Pruned on startup once the active lease is held and hourly thereafter. |
+| `--max-job-streams` | `8` | Maximum concurrent SSE job-event streams across all tokens (`1..1024`). Raise alongside `--max-job-streams-per-token` for teams following multiple jobs at once. |
+| `--max-job-streams-per-token` | `4` | Maximum concurrent SSE job-event streams per token (`1..--max-job-streams`). |
+| `--max-approval-streams` | `8` | Maximum concurrent SSE approvals streams across all tokens (`1..1024`). Raise alongside `--max-approval-streams-per-token` when multiple team browser tabs or companions stay open. |
+| `--max-approval-streams-per-token` | `4` | Maximum concurrent SSE approvals streams per token (`1..--max-approval-streams`). |
+
+Startup validates the stream cap flags before opening the store or binding sockets, rejecting
+values `< 1`, `> 1024`, or `per-token > total`.
 
 ## Job isolation
 
@@ -357,7 +364,7 @@ a running daemon with no action.
 | Schedules | once into memory | `exocomp reload` (or `SIGHUP`) |
 | Push transports: the ntfy URL/topic settings + sealed token, the ntfy Detail setting, sealed GoAlert keys | once into the notifier | `exocomp reload` (or `SIGHUP`) |
 | Backup quiesce file (`.exocomp/backup-quiesce.yml`) | once into the backup engine at boot | restart-only: it is a local config file, not store state, and refreshing it live would add a swap seam through the driver router for a file an operator edits rarely |
-| `serve` flags: port, drain-grace, sweep/reload interval, dedup/approval windows, hook-allow, public-url, base-path, sandbox tier, secret-staging, check-canary, audit-retention, lease | argv / env / probe at boot | restart the unit — a re-exec keeps the same argv, so it cannot apply a new flag |
+| `serve` flags: port, drain-grace, sweep/reload interval, dedup/approval windows, hook-allow, public-url, base-path, sandbox tier, secret-staging, check-canary, audit-retention, lease, max-\*-streams\* | argv / env / probe at boot | restart the unit — a re-exec keeps the same argv, so it cannot apply a new flag |
 | Sandbox tier, serve lock, active lease, envelope seal config | decided at boot | restart-only |
 | Secrets/redaction, approvals, reactive rules, policies, runners, check config, dead-man threshold and heartbeat, backup retention, workflow ledger | from the store per use | live, no action |
 | Binary change | — | `exocomp restart` (drains, then re-execs in place) |
@@ -599,7 +606,8 @@ manages the daemon from the browser, not just the CLI.
   dropped and a matching fingerprint produces no reload-only event. The tail
   writes a keepalive comment every 30 seconds while the list is quiet, so an
   idle page is not killed by an intermediary's idle timeout. Concurrent
-  streams are capped per process and per identity (8 total, 4 per token), and
+  streams are capped per process and per identity (default 8 total, 4 per token;
+  configurable via `--max-approval-streams` and `--max-approval-streams-per-token`), and
   a refused or permanently-ended stream surfaces a visible "Live updates
   stopped" banner. The banner only appears once the stream is closed for good
   — a refused (over-cap) attach or an ended socket — never during a transient

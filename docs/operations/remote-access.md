@@ -24,9 +24,27 @@ exocomp --remote server jobs list
 
 `login` connects over TLS, captures the daemon's self-signed certificate SHA-256 fingerprint
 (the same hex `doctor` and the web login screen print), shows it, and — on confirmation —
-records `{endpoint, fingerprint, token}` under an alias in `~/.config/exocomp/hosts.toml`
-(`0600`, atomic write via temp file + rename), the same trust-on-first-use discipline as
-`~/.ssh/known_hosts`. Later calls verify the pin and refuse to connect if it changed.
+records `{endpoint, fingerprint, token}` (plus an optional `approve_token` when
+`--approve-token` or `EXOCOMP_APPROVE_TOKEN` is set) under an alias in
+`~/.config/exocomp/hosts.toml` (`0600`, atomic write via temp file + rename), the same
+trust-on-first-use discipline as `~/.ssh/known_hosts`. Later calls verify the pin and refuse
+to connect if it changed.
+
+An operator who holds both an `operator` token and a separate `approve`-scope token for
+remote `approval decide` can store both in one step or add `approve_token` later without
+re-entering `--token`:
+
+```
+exocomp login server.tailnet.ts.net:8443 --token exo_op... --approve-token exo_ap...
+exocomp login server.tailnet.ts.net:8443 --approve-token exo_ap... --assume-yes   # preserves stored token
+```
+
+Updating `--token` on an already-pinned alias preserves an existing `approve_token`, while
+logins without `--approve-token` leave an existing `approve_token` unchanged and new entries
+omit it. Even on an unchanged fingerprint, an alias update prompts for confirmation (`y/N`)
+unless `--assume-yes` is passed; both update paths honor the fingerprint and endpoint pin checks
+below (`--replace-pin` required on change, and re-pointing an alias to another endpoint drops
+prior credentials).
 
 `--name` sets the alias explicitly; otherwise it derives from the endpoint's first host label
 (`server.tailnet.ts.net` → `server`). The first login becomes the default remote unless
@@ -79,6 +97,13 @@ The bearer token resolves the same way `login` resolves it: `--token` flag → `
 → the token `login` stored for that alias. `--token`/`EXOCOMP_TOKEN` let one invocation use a
 different-scoped token than the one pinned, without a re-login.
 
+For `approval decide`, the API requires an `approve`-scope token (`operator` is rejected with
+`403 forbidden`), so precedence checks approve-specific inputs first: explicit `--token` flag →
+`EXOCOMP_APPROVE_TOKEN` → stored `approve_token` in `hosts.toml` → `EXOCOMP_TOKEN` → stored
+`token` in `hosts.toml`. If `approval decide` fails with `forbidden` and neither `--token`,
+`EXOCOMP_APPROVE_TOKEN`, nor `approve_token` was configured, the error hints to store one via
+`exocomp login --approve-token <token>`.
+
 ```
 exocomp --remote server jobs list --output json
 EXOCOMP_REMOTE=server EXOCOMP_TOKEN=exo_... exocomp doctor
@@ -114,7 +139,7 @@ Writes enqueue on the remote daemon and return its own envelope.
 | `workspace plan` | Enqueues, prints the job id |
 | `workspace destroy` | Enqueues, prints the job id |
 | `workspace apply` | Enqueues, prints the job id — or the pending approval, its policy, deadline and TTL when the plan's verdict gates it |
-| `approval decide` | Settles the approval on the daemon, which derives the capability token itself. Needs an **`approve`-scope** token: `operator` may enqueue but may not settle what it enqueued, and no token may decide an approval for a job it asked for itself |
+| `approval decide` | Settles the approval on the daemon, which derives the capability token itself. Needs an **`approve`-scope** token (`operator` may enqueue but may not settle what it enqueued, and no token may decide an approval for a job it asked for itself): uses `--token`, `EXOCOMP_APPROVE_TOKEN`, or the pinned `approve_token` before falling back to `EXOCOMP_TOKEN` / `token` |
 | `jobs follow <id>` | Streams the job's events and exits with the job's code |
 | `source add`, `rm`, `sync`, `egress`, `run-secrets` | Changes the source on the daemon. A `--path` names a tree on the daemon's host; `--allowed-signers` is read here and its content sent. A git source prints the deploy key's public half the daemon generated |
 | `secrets add`, `replace`, `rm`, `list` | Seals on the daemon. The value is read from stdin here and sent over the pinned connection; no answer carries it. `rm` of a secret a binding still maps needs `--force` or `--assume-yes`, as locally |
