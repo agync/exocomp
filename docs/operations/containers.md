@@ -19,7 +19,7 @@ into is [disaster recovery](disaster-recovery.md).
 |---|---|
 | Base image builds and runs (`make image`), `doctor` green | **shipped** |
 | Inheriting from the base (`FROM exocomp`) | **supported** |
-| Published `ghcr.io/agync/exocomp` (multi-arch, digest) | **shipped** (`.github/workflows/publish.yml`) |
+| Published `ghcr.io/agync/exocomp` (multi-arch, digest, cosign + SLSA) | **shipped** (`.github/workflows/publish.yml`) |
 | uv self-bootstrap; PATH-delegated ansible with `PYTHONPATH` | decided in Decision 0016, lands with the packaging work |
 | `COPY --from` into a foreign base | **deferred** (Decision 0016, Scope) |
 
@@ -407,6 +407,26 @@ namespace.
 The build passes the release version into the binary — the same three stamps
 `make build` injects — so a published image names its release in `doctor` and on the
 recovery card instead of reading `dev`.
+
+### Signing and build provenance
+
+After pushing the multi-arch manifest list (`:latest`, plus the version tag on `v*` tag
+pushes), `.github/workflows/publish.yml` captures the pushed manifest list digest, signs
+`ghcr.io/agync/exocomp@<digest>` keylessly with `cosign` via GitHub OIDC, and attaches a
+SLSA build provenance attestation (`actions/attest-build-provenance`, pushed to the
+registry).
+
+Verify a published manifest list digest before pinning `FROM` or a unit image ref:
+
+```sh
+cosign verify \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/agync/exocomp/\.github/workflows/publish\.yml@' \
+  ghcr.io/agync/exocomp@sha256:<digest>
+
+gh attestation verify oci://ghcr.io/agync/exocomp@sha256:<digest> \
+  --repo agync/exocomp --bundle-from-oci
+```
 
 ## Disaster recovery of a custom image
 

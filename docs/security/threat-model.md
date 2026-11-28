@@ -354,9 +354,20 @@ Backups must not let an attacker downgrade an authenticated target to an unauthe
 
 ## Upgrade
 
-- **Binary provenance check —** upgrade "verify" is a functional smoke test, not a
-  staged-binary trust control: there is no signature or provenance check on the new binary.
-  Accepted; closing it ties to the deferred cosign/SLSA supply-chain track.
+`exocomp upgrade` accepts a candidate binary path on the operator's host and swaps it into
+place.
+
+| id | threat | mitigation in place |
+|---|---|---|
+| T39 | A tampered or unauthenticated candidate binary passes the `upgrade.verify` (`version` + `doctor`) smoke check and executes or replaces the live binary. | Optional provenance verification (`--checksum <sha256sum>`, `--bundle <sigstore.json>`, and offline `--trusted-root <path>`) runs before `snapshot`, `stage`, and `verify`, failing closed on checksum mismatch, malformed checksum files, missing `cosign`, or `cosign verify-blob` rejection against `--cert-issuer` and `--cert-identity-regexp` — so a rejected binary is never staged or executed. Release binaries and published container manifest digests carry keyless `cosign` signatures and SLSA build provenance attestations (`actions/attest-build-provenance`). |
+
+**Accepted residuals.**
+
+- **Zero-ceremony opt-in —** plain `exocomp upgrade <path>` without `--checksum` or
+  `--bundle` continues to skip cryptographic provenance checks for solo zero-ceremony
+  upgrades; `--trusted-root` requires `--bundle` and cannot be used alone. Operators
+  verifying release binaries pass `--checksum` and `--bundle` explicitly (plus
+  `--trusted-root` when offline).
 
 ## Agent surface
 

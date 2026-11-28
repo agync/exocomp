@@ -8,6 +8,14 @@ Newest first.
 
 ## 2026-11-28
 
+- **Release signing, SLSA provenance, and pre-stage `exocomp upgrade` verification.**
+  [Upgrade and rollback](operations/upgrade.md#verifying-release-provenance) documents
+  `--checksum`, `--bundle`, `--trusted-root`, `--cert-issuer`, and `--cert-identity-regexp`
+  verified before staging or executing a candidate binary, and `.github/workflows/release.yml`
+  publishes `.sigstore.json` bundles and SLSA attestations; [Containers](operations/containers.md#signing-and-build-provenance)
+  documents keyless `cosign` signatures and SLSA attestations for published manifest list
+  digests; [the threat model](security/threat-model.md#upgrade) addresses the binary-provenance
+  gap (T39) while recording the zero-ceremony opt-in boundary.
 - **Dual-slot remote approval tokens and configurable SSE stream caps documented.**
   [Driving a remote daemon](operations/remote-access.md) documents `exocomp login --approve-token`,
   `EXOCOMP_APPROVE_TOKEN`, `hosts.toml`'s optional `approve_token` field, and `approval decide`
