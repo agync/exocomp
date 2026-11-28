@@ -23,27 +23,24 @@ import (
 // here from the same views. The WRITE half of the seam — the verbs that enqueue
 // on the remote daemon and follow the job — lives in remotewrite.go.
 
-// remoteClient resolves the selected remote into a configured, pinned client.
-// The bool is false in LOCAL mode (--local, or no remote configured at all) —
-// the caller then runs its normal local path unchanged. An error means a remote
-// WAS selected but could not be resolved (no default, not pinned, no token): the
-// command fails rather than silently falling back to local, which would run an
-// operator's intended-remote command against the wrong box.
-func remoteClient(cmd *cobra.Command) (*client.Client, bool, error) {
+// resolveRemoteEntry resolves the selected remote into its pinned hosts.toml
+// entry. The bool is false in LOCAL mode (--local, or no remote configured at
+// all); an error means a remote WAS selected but could not be resolved.
+func resolveRemoteEntry(cmd *cobra.Command) (hostEntry, bool, error) {
 	sel, err := selectRemote(cmd)
 	if err != nil || !sel.active {
-		return nil, false, err
+		return hostEntry{}, false, err
 	}
 	cfg, err := loadHostsConfig()
 	if err != nil {
-		return nil, false, err
+		return hostEntry{}, false, err
 	}
 
 	selector := sel.selector
 	// An empty selector (`--remote=`) means the hosts.toml default.
 	if selector == "" {
 		if cfg.Default == "" {
-			return nil, false, errors.New("no default remote configured; pass --remote <endpoint> or run `exocomp login`")
+			return hostEntry{}, false, errors.New("no default remote configured; pass --remote <endpoint> or run `exocomp login`")
 		}
 		selector = cfg.Default
 	}
@@ -56,18 +53,68 @@ func remoteClient(cmd *cobra.Command) (*client.Client, bool, error) {
 		if e, found := entryByEndpoint(cfg, selector); found {
 			entry = e
 		} else {
-			return nil, false, fmt.Errorf(
+			return hostEntry{}, false, fmt.Errorf(
 				"remote %q is not pinned; run `exocomp login %s` first, or pass --local to run on this machine",
 				selector, selector)
 		}
 	}
+	return entry, true, nil
+}
 
+// remoteClient resolves the selected remote into a configured, pinned client.
+// The bool is false in LOCAL mode (--local, or no remote configured at all) —
+// the caller then runs its normal local path unchanged. An error means a remote
+// WAS selected but could not be resolved (no default, not pinned, no token): the
+// command fails rather than silently falling back to local, which would run an
+// operator's intended-remote command against the wrong box.
+func remoteClient(cmd *cobra.Command) (*client.Client, bool, error) {
+	entry, ok, err := resolveRemoteEntry(cmd)
+	if err != nil || !ok {
+		return nil, false, err
+	}
 	token := resolveToken(cmd, entry)
 	c, err := client.New(client.Config{Endpoint: entry.Endpoint, Fingerprint: entry.Fingerprint, Token: token})
 	if err != nil {
 		return nil, false, err
 	}
 	return c, true, nil
+}
+
+// remoteApproveClient resolves the selected remote for `approval decide`,
+// preferring an approve-scoped credential before falling back to the operator
+// slot: explicit --token > EXOCOMP_APPROVE_TOKEN > entry.ApproveToken >
+// EXOCOMP_TOKEN > entry.Token.
+func remoteApproveClient(cmd *cobra.Command) (*client.Client, bool, error) {
+	entry, ok, err := resolveRemoteEntry(cmd)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	token, _ := resolveApproveToken(cmd, entry)
+	c, err := client.New(client.Config{Endpoint: entry.Endpoint, Fingerprint: entry.Fingerprint, Token: token})
+	if err != nil {
+		return nil, false, err
+	}
+	return c, true, nil
+}
+
+// resolveApproveToken picks the bearer token for remote approval decisions in
+// precedence order: --token > EXOCOMP_APPROVE_TOKEN > entry.ApproveToken >
+// EXOCOMP_TOKEN > entry.Token. The bool is true when --token,
+// EXOCOMP_APPROVE_TOKEN, or entry.ApproveToken supplied the credential.
+func resolveApproveToken(cmd *cobra.Command, entry hostEntry) (string, bool) {
+	if f := cmd.Flags().Lookup(tokenFlag); f != nil && f.Changed {
+		return f.Value.String(), true
+	}
+	if env := strings.TrimSpace(os.Getenv(approveTokenEnv)); env != "" {
+		return env, true
+	}
+	if strings.TrimSpace(entry.ApproveToken) != "" {
+		return entry.ApproveToken, true
+	}
+	if env := strings.TrimSpace(os.Getenv(tokenEnv)); env != "" {
+		return env, false
+	}
+	return entry.Token, false
 }
 
 // remoteSelection is where one invocation's command goes.
@@ -135,6 +182,9 @@ func entryByEndpoint(cfg hostsConfig, endpoint string) (hostEntry, bool) {
 // on code; on the text path it returns the error for cobra to print. Either way
 // the error is returned so the process exits nonzero, matching the local paths.
 func remoteFail(cmd *cobra.Command, mode string, err error) error {
+	if isApprovalDecideCmd(cmd) {
+		err = enrichApproveForbiddenError(cmd, err)
+	}
 	if mode != outputJSON {
 		return err
 	}

@@ -251,3 +251,230 @@ func TestLoginRefusesAliasEndpointChange(t *testing.T) {
 		t.Errorf("refused login rewrote the endpoint: %+v", cfg.Hosts["box"])
 	}
 }
+
+func TestLoginStoresTokenAndApproveToken(t *testing.T) {
+	path := withConfigHome(t)
+	t.Setenv(tokenEnv, "")
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "")
+	srv, fp := loginTLSServer(t)
+
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box",
+		"--token", "exo_op", "--approve-token", "exo_ap", "--assume-yes",
+	}, ""); err != nil {
+		t.Fatalf("login with both tokens: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("hosts.toml not written: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != fs.FileMode(0o600) {
+		t.Errorf("hosts.toml perms = %o, want 600", perm)
+	}
+	cfg, err := loadHostsConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := cfg.Hosts["box"]
+	if entry.Token != "exo_op" || entry.ApproveToken != "exo_ap" || !sameFP(entry.Fingerprint, fp) {
+		t.Errorf("stored entry = %+v, want token exo_op + approve_token exo_ap + fp %s", entry, fp)
+	}
+
+	// Solo login without --approve-token writes no approve_token key.
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "solo", "--token", "exo_solo", "--assume-yes",
+	}, ""); err != nil {
+		t.Fatalf("solo login: %v", err)
+	}
+	cfg, _ = loadHostsConfig()
+	if cfg.Hosts["solo"].ApproveToken != "" {
+		t.Errorf("solo entry unexpectedly has approve_token: %+v", cfg.Hosts["solo"])
+	}
+}
+
+func TestLoginApproveTokenFromEnv(t *testing.T) {
+	withConfigHome(t)
+	srv, _ := loginTLSServer(t)
+	t.Setenv(tokenEnv, "exo_op_env")
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "exo_ap_env")
+
+	if _, _, err := runLoginCmd(t, []string{"login", srv.URL, "--name", "box", "--assume-yes"}, ""); err != nil {
+		t.Fatalf("login from env: %v", err)
+	}
+	cfg, _ := loadHostsConfig()
+	entry := cfg.Hosts["box"]
+	if entry.Token != "exo_op_env" || entry.ApproveToken != "exo_ap_env" {
+		t.Errorf("entry = %+v, want env tokens", entry)
+	}
+}
+
+func TestLoginUpdateApproveTokenOnlyPreservesOperatorToken(t *testing.T) {
+	withConfigHome(t)
+	t.Setenv(tokenEnv, "")
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "")
+	srv, _ := loginTLSServer(t)
+
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--token", "exo_op_1", "--assume-yes",
+	}, ""); err != nil {
+		t.Fatalf("initial login: %v", err)
+	}
+
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--approve-token", "exo_ap_1", "--assume-yes",
+	}, ""); err != nil {
+		t.Fatalf("approve-token-only update: %v", err)
+	}
+	cfg, _ := loadHostsConfig()
+	if cfg.Hosts["box"].Token != "exo_op_1" || cfg.Hosts["box"].ApproveToken != "exo_ap_1" {
+		t.Fatalf("after flag update: %+v", cfg.Hosts["box"])
+	}
+
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "exo_ap_2")
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--assume-yes",
+	}, ""); err != nil {
+		t.Fatalf("approve-token-only env update: %v", err)
+	}
+	cfg, _ = loadHostsConfig()
+	if cfg.Hosts["box"].Token != "exo_op_1" || cfg.Hosts["box"].ApproveToken != "exo_ap_2" {
+		t.Fatalf("after env update: %+v", cfg.Hosts["box"])
+	}
+}
+
+func TestLoginUpdateOperatorTokenPreservesApproveToken(t *testing.T) {
+	withConfigHome(t)
+	t.Setenv(tokenEnv, "")
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "")
+	srv, _ := loginTLSServer(t)
+
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--token", "exo_op_1", "--approve-token", "exo_ap_1", "--assume-yes",
+	}, ""); err != nil {
+		t.Fatalf("initial login: %v", err)
+	}
+
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--token", "exo_op_2", "--assume-yes",
+	}, ""); err != nil {
+		t.Fatalf("operator-token-only update: %v", err)
+	}
+	cfg, _ := loadHostsConfig()
+	if cfg.Hosts["box"].Token != "exo_op_2" || cfg.Hosts["box"].ApproveToken != "exo_ap_1" {
+		t.Fatalf("entry = %+v, want token exo_op_2 and preserved approve_token exo_ap_1", cfg.Hosts["box"])
+	}
+}
+
+func TestLoginApproveTokenOnlyPreservesMITMGuards(t *testing.T) {
+	withConfigHome(t)
+	t.Setenv(tokenEnv, "")
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "")
+	srv, realFP := loginTLSServer(t)
+
+	staleFP := "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
+	if err := saveHostsConfig(hostsConfig{Hosts: map[string]hostEntry{
+		"box": {Endpoint: srv.URL, Fingerprint: staleFP, Token: "exo_op_1", ApproveToken: "exo_ap_1"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errOut, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--approve-token", "exo_ap_new", "--assume-yes",
+	}, "")
+	if err == nil {
+		t.Fatal("changed fingerprint must refuse approve-token update without --replace-pin")
+	}
+	if !strings.Contains(errOut, "CHANGED") {
+		t.Errorf("expected CHANGED warning, got:\n%s", errOut)
+	}
+	cfg, _ := loadHostsConfig()
+	if !sameFP(cfg.Hosts["box"].Fingerprint, staleFP) || cfg.Hosts["box"].Token != "exo_op_1" || cfg.Hosts["box"].ApproveToken != "exo_ap_1" {
+		t.Fatalf("refused login modified entry: %+v", cfg.Hosts["box"])
+	}
+
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--approve-token", "exo_ap_new", "--replace-pin",
+	}, ""); err != nil {
+		t.Fatalf("--replace-pin approve-token update: %v", err)
+	}
+	cfg, _ = loadHostsConfig()
+	if !sameFP(cfg.Hosts["box"].Fingerprint, realFP) || cfg.Hosts["box"].Token != "exo_op_1" || cfg.Hosts["box"].ApproveToken != "exo_ap_new" {
+		t.Errorf("after --replace-pin: %+v", cfg.Hosts["box"])
+	}
+
+	// Changing endpoint on an existing alias with --approve-token alone also refuses.
+	if err := saveHostsConfig(hostsConfig{Hosts: map[string]hostEntry{
+		"box": {Endpoint: "https://elsewhere.example:8443", Fingerprint: realFP, Token: "exo_op_1", ApproveToken: "exo_ap_1"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--approve-token", "exo_ap_new", "--assume-yes",
+	}, "")
+	if err == nil {
+		t.Fatal("changed endpoint must refuse approve-token update without --replace-pin")
+	}
+	cfg, _ = loadHostsConfig()
+	if cfg.Hosts["box"].Endpoint != "https://elsewhere.example:8443" || !sameFP(cfg.Hosts["box"].Fingerprint, realFP) || cfg.Hosts["box"].Token != "exo_op_1" || cfg.Hosts["box"].ApproveToken != "exo_ap_1" {
+		t.Errorf("refused endpoint change rewrote entry: %+v", cfg.Hosts["box"])
+	}
+
+	// Re-pointing to another endpoint with --replace-pin must drop prior host credentials.
+	_, _, err = runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--approve-token", "exo_ap_new", "--replace-pin",
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "no token") {
+		t.Fatalf("re-pointing endpoint without --token should fail with no token, got %v", err)
+	}
+	cfg, _ = loadHostsConfig()
+	if cfg.Hosts["box"].Endpoint != "https://elsewhere.example:8443" || cfg.Hosts["box"].Token != "exo_op_1" || cfg.Hosts["box"].ApproveToken != "exo_ap_1" {
+		t.Errorf("failed re-point modified entry: %+v", cfg.Hosts["box"])
+	}
+
+	if _, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--token", "exo_op_new", "--replace-pin",
+	}, ""); err != nil {
+		t.Fatalf("re-point with --token and --replace-pin: %v", err)
+	}
+	cfg, _ = loadHostsConfig()
+	if cfg.Hosts["box"].Endpoint != srv.URL || cfg.Hosts["box"].Token != "exo_op_new" || cfg.Hosts["box"].ApproveToken != "" {
+		t.Errorf("re-pointed entry retained prior host credentials: %+v", cfg.Hosts["box"])
+	}
+}
+
+func TestLoginFreshApproveTokenAloneRequiresPrimaryToken(t *testing.T) {
+	withConfigHome(t)
+	t.Setenv(tokenEnv, "")
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "")
+	srv, _ := loginTLSServer(t)
+
+	_, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "fresh", "--approve-token", "exo_ap", "--assume-yes",
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "no token") {
+		t.Fatalf("want no-token error on fresh alias without --token, got %v", err)
+	}
+	cfg, _ := loadHostsConfig()
+	if _, ok := cfg.Hosts["fresh"]; ok {
+		t.Errorf("fresh failed login stored entry: %+v", cfg.Hosts["fresh"])
+	}
+}
+
+func TestLoginRejectsEmptyApproveTokenFlag(t *testing.T) {
+	withConfigHome(t)
+	t.Setenv(tokenEnv, "")
+	t.Setenv("EXOCOMP_APPROVE_TOKEN", "")
+	srv, _ := loginTLSServer(t)
+
+	_, _, err := runLoginCmd(t, []string{
+		"login", srv.URL, "--name", "box", "--token", "exo_op", "--approve-token", "  ", "--assume-yes",
+	}, "")
+	if err == nil {
+		t.Fatal("empty --approve-token must fail")
+	}
+	cfg, _ := loadHostsConfig()
+	if _, ok := cfg.Hosts["box"]; ok {
+		t.Errorf("failed login stored entry: %+v", cfg.Hosts["box"])
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"exocomp.dev/exocomp/internal/api"
+	"exocomp.dev/exocomp/internal/client"
 	"exocomp.dev/exocomp/internal/queue"
 	"exocomp.dev/exocomp/internal/reactive"
 	"exocomp.dev/exocomp/internal/secrets"
@@ -236,7 +237,7 @@ func newApprovalDecideCmd() *cobra.Command {
 			if approve {
 				decision = reactive.DecisionApprove
 			}
-			if rc, ok, err := remoteClient(cmd); err != nil {
+			if rc, ok, err := remoteApproveClient(cmd); err != nil {
 				return err
 			} else if ok {
 				return runRemoteDecide(cmd, rc, id, decision)
@@ -333,6 +334,37 @@ func newApprovalDecideCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&approve, "approve", false, "approve the job and release it to the queue")
 	cmd.Flags().BoolVar(&reject, "reject", false, "reject the job; nothing is applied")
 	return cmd
+}
+
+const approveTokenMissingHint = "store an approve-scope token with `exocomp login --approve-token <token>` (or set " + approveTokenEnv + " / pass --token)"
+
+func isApprovalDecideCmd(cmd *cobra.Command) bool {
+	return cmd != nil && cmd.Name() == "decide" && cmd.Parent() != nil && cmd.Parent().Name() == "approval"
+}
+
+// enrichApproveForbiddenError adds a recovery hint when `approval decide
+// --remote` receives forbidden and no explicit --token, EXOCOMP_APPROVE_TOKEN,
+// or stored approve_token was configured (typically because hosts.toml holds an
+// operator token).
+func enrichApproveForbiddenError(cmd *cobra.Command, err error) error {
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != wire.CodeForbidden {
+		return err
+	}
+	entry, ok, rerr := resolveRemoteEntry(cmd)
+	if rerr != nil || !ok {
+		return err
+	}
+	if _, configured := resolveApproveToken(cmd, entry); configured {
+		return err
+	}
+	enriched := *apiErr
+	if enriched.Hint == "" {
+		enriched.Hint = approveTokenMissingHint
+	} else if !strings.Contains(enriched.Hint, "exocomp login --approve-token") {
+		enriched.Hint += "; " + approveTokenMissingHint
+	}
+	return &enriched
 }
 
 // approvalPublicURLEnv is the env-var counterpart to `approval link
