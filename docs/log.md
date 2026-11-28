@@ -8,6 +8,7 @@ Newest first.
 
 ## 2026-11-28
 
+- **Adoption, small-team, comparison, and SOPS guides added.** [Secrets and fleet keys](guide/secrets.md#using-sops-with-age-keys) documents sealing `SOPS_AGE_KEY` for `community.sops` without staging plaintext key files for job runs; new guides cover [brownfield adoption](guide/brownfield-adoption.md), [small-team governance and sizing](guide/small-team.md), and [comparing exocomp with alternatives](guide/comparison.md), all indexed under [the user guide](guide/index.md).
 - **Trust-domain scope and pre-1.0 stability documented.** [Decision 0028](decisions/0028-single-trust-domain-and-solo-default.md) clarifies that Invariant 1 covers either a solo operator or a co-equal small ops team sharing one operational trust domain while keeping solo zero-ceremony operation the default, with matching trust-boundary updates in [the threat model](security/threat-model.md); [Release and stability contract](operations/release-stability.md) summarizes the pre-1.0 `0.x` contract from [Decision 0022](decisions/0022-pre-1.0-release-line.md).
 
 ## 2026-11-25
