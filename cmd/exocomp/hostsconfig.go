@@ -19,17 +19,19 @@ import (
 //
 //	default = "hub"
 //	[hosts.hub]
-//	endpoint    = "https://hub.tailnet.ts.net:8443"
-//	fingerprint = "AA:BB:...:99"
-//	token       = "exo_..."
+//	endpoint      = "https://hub.tailnet.ts.net:8443"
+//	fingerprint   = "AA:BB:...:99"
+//	token         = "exo_..."
+//	approve_token = "exo_..." # optional separate approve-scope token
 
 const hostsFileName = "hosts.toml"
 
 // hostEntry is one pinned remote.
 type hostEntry struct {
-	Endpoint    string `toml:"endpoint"`
-	Fingerprint string `toml:"fingerprint"`
-	Token       string `toml:"token"`
+	Endpoint     string `toml:"endpoint"`
+	Fingerprint  string `toml:"fingerprint"`
+	Token        string `toml:"token"`
+	ApproveToken string `toml:"approve_token,omitempty"`
 }
 
 // hostsConfig is the whole file: a default remote name and the named entries.

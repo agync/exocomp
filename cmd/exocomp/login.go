@@ -17,11 +17,14 @@ func init() {
 }
 
 // tokenFlag and tokenEnv are the bearer-token inputs, shared by `login` and the
-// global client-mode resolution. They are named here (login registers the env
-// name too) so the two paths agree on precedence.
+// global client-mode resolution. approveTokenFlag and approveTokenEnv carry an
+// optional separate approve-scope token for `approval decide --remote`
+// (Decision 0014 §3 keeps operator and approve disjoint on the API face).
 const (
-	tokenFlag = "token"
-	tokenEnv  = "EXOCOMP_TOKEN"
+	tokenFlag        = "token"
+	tokenEnv         = "EXOCOMP_TOKEN"
+	approveTokenFlag = "approve-token"
+	approveTokenEnv  = "EXOCOMP_APPROVE_TOKEN"
 )
 
 func newLoginCmd() *cobra.Command {
@@ -35,7 +38,8 @@ func newLoginCmd() *cobra.Command {
 		Short: "Pin a remote exocompd's certificate and store its token (TOFU)",
 		Long: "Connects to a remote daemon over TLS, captures the self-signed certificate " +
 			"fingerprint, shows it, and — on confirmation — records {endpoint, fingerprint, " +
-			"token} in ~/.config/exocomp/hosts.toml (0600), SSH-known-hosts style. Later remote " +
+			"token} (and optional approve_token) in ~/.config/exocomp/hosts.toml (0600), " +
+			"SSH-known-hosts style. Later remote " +
 			"commands verify the pinned fingerprint. Re-login updates the entry; a CHANGED " +
 			"fingerprint (or an alias pointed at a different endpoint) warns loudly and is " +
 			"REFUSED unless --replace-pin is passed. --assume-yes never replaces a pin: it is " +
@@ -53,6 +57,8 @@ func newLoginCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&replacePin, "replace-pin", false,
 		"replace an existing DIFFERENT fingerprint or endpoint for this alias (a re-key "+
 			"you confirmed out of band; --assume-yes does not grant this)")
+	cmd.Flags().String(approveTokenFlag, "",
+		"optional approve-scope bearer token stored alongside --token for `approval decide` (or "+approveTokenEnv+")")
 	return cmd
 }
 
@@ -69,8 +75,32 @@ func runLogin(cmd *cobra.Command, endpoint, name string, makeDefault, replacePin
 		}
 	}
 
-	token := resolveToken(cmd, hostEntry{})
-	if strings.TrimSpace(token) == "" {
+	opVal, hasOp := explicitTokenProvided(cmd)
+	apVal, hasAp := explicitApproveTokenProvided(cmd)
+	if hasOp && strings.TrimSpace(opVal) == "" {
+		return fmt.Errorf("login: no token; pass --token or set %s "+
+			"(mint one on the box with `exocomp token new`)", tokenEnv)
+	}
+	if hasAp && strings.TrimSpace(apVal) == "" {
+		return fmt.Errorf("login: --%s must not be empty", approveTokenFlag)
+	}
+	if !hasOp && !hasAp {
+		return fmt.Errorf("login: no token; pass --token or set %s "+
+			"(mint one on the box with `exocomp token new`)", tokenEnv)
+	}
+
+	cfg, err := loadHostsConfig()
+	if err != nil {
+		return err
+	}
+	existing, had := cfg.Hosts[alias]
+	endpointChanged := had && existing.Endpoint != "" && existing.Endpoint != endpoint
+	prior := existing
+	if endpointChanged {
+		// Credentials minted for another host must never follow a re-pointed alias.
+		prior = hostEntry{}
+	}
+	if !endpointChanged && !hasOp && strings.TrimSpace(prior.Token) == "" {
 		return fmt.Errorf("login: no token; pass --token or set %s "+
 			"(mint one on the box with `exocomp token new`)", tokenEnv)
 	}
@@ -79,12 +109,6 @@ func runLogin(cmd *cobra.Command, endpoint, name string, makeDefault, replacePin
 	if err != nil {
 		return fmt.Errorf("login: %w", err)
 	}
-
-	cfg, err := loadHostsConfig()
-	if err != nil {
-		return err
-	}
-	existing, had := cfg.Hosts[alias]
 
 	_, _ = fmt.Fprintf(out, "endpoint    %s\n", endpoint)
 	_, _ = fmt.Fprintf(out, "fingerprint %s\n", fp)
@@ -106,7 +130,7 @@ func runLogin(cmd *cobra.Command, endpoint, name string, makeDefault, replacePin
 			return fmt.Errorf("login: refusing to overwrite the changed fingerprint pinned for %q; "+
 				"confirm the new fingerprint out of band and re-run with --replace-pin", alias)
 		}
-	case had && existing.Endpoint != "" && existing.Endpoint != endpoint:
+	case endpointChanged:
 		// An alias silently re-pointed at another host sends the stored token
 		// somewhere it was never minted for.
 		if !replacePin {
@@ -123,7 +147,25 @@ func runLogin(cmd *cobra.Command, endpoint, name string, makeDefault, replacePin
 		}
 	}
 
-	cfg.Hosts[alias] = hostEntry{Endpoint: endpoint, Fingerprint: fp, Token: token}
+	token := prior.Token
+	if hasOp {
+		token = opVal
+	}
+	if strings.TrimSpace(token) == "" {
+		return fmt.Errorf("login: no token; pass --token or set %s "+
+			"(mint one on the box with `exocomp token new`)", tokenEnv)
+	}
+	approveToken := prior.ApproveToken
+	if hasAp {
+		approveToken = strings.TrimSpace(apVal)
+	}
+
+	cfg.Hosts[alias] = hostEntry{
+		Endpoint:     endpoint,
+		Fingerprint:  fp,
+		Token:        token,
+		ApproveToken: approveToken,
+	}
 	if makeDefault && cfg.Default == "" {
 		// Only fill an empty default: every command without --remote, the env,
 		// or --local then goes to this first-pinned remote, and an operator's
@@ -182,15 +224,31 @@ func defaultAlias(endpoint string) (string, error) {
 	return host, nil
 }
 
-// resolveToken picks the bearer token: --token flag, then EXOCOMP_TOKEN, then the
-// stored host entry's token. login passes a zero entry (nothing stored yet); the
-// client-mode path passes the resolved entry so a stored token is the fallback.
-func resolveToken(cmd *cobra.Command, entry hostEntry) string {
+func explicitTokenProvided(cmd *cobra.Command) (string, bool) {
 	if f := cmd.Flags().Lookup(tokenFlag); f != nil && f.Changed {
-		return f.Value.String()
+		return f.Value.String(), true
 	}
 	if env := strings.TrimSpace(os.Getenv(tokenEnv)); env != "" {
-		return env
+		return env, true
+	}
+	return "", false
+}
+
+func explicitApproveTokenProvided(cmd *cobra.Command) (string, bool) {
+	if f := cmd.Flags().Lookup(approveTokenFlag); f != nil && f.Changed {
+		return f.Value.String(), true
+	}
+	if env := strings.TrimSpace(os.Getenv(approveTokenEnv)); env != "" {
+		return env, true
+	}
+	return "", false
+}
+
+// resolveToken picks the bearer token: --token flag, then EXOCOMP_TOKEN, then the
+// stored host entry's token.
+func resolveToken(cmd *cobra.Command, entry hostEntry) string {
+	if v, ok := explicitTokenProvided(cmd); ok {
+		return v
 	}
 	return entry.Token
 }
