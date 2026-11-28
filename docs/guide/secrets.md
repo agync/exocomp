@@ -84,3 +84,42 @@ During execution:
 1. The executor stages the secret value into a RAM-backed `/dev/shm` session file or injects it directly into the process environment.
 2. The executor's stream redactor scans all subprocess stdout and stderr streams against the active secret values, replacing any matched byte sequences with `[redacted · secret]`.
 3. When the process terminates, the staging session is purged and overwritten in RAM immediately.
+
+## Using SOPS with age keys
+
+The base image ships pinned `sops` and `age` binaries, and Ansible sources can vendor the `community.sops` collection via `requirements.yml`. Because a Git source carries no untracked key files and a sandboxed job cannot read `~/.config/sops/age/keys.txt`, seal the age secret key in exocomp's envelope and inject it into the job environment as `SOPS_AGE_KEY` rather than keeping a plaintext `SOPS_AGE_KEY_FILE` on disk.
+
+1. **Seal the age private key from stdin** (never pass key material on `argv`):
+
+   ```bash
+   # Generate a new key pair, print the public recipient, and seal the secret key:
+   age-keygen | tee >(awk '/^# public key:/{print $4}' >&2) | grep '^AGE-SECRET-KEY-' | exocomp secrets add sops/homelab-age
+
+   # Or import an existing age secret key line:
+   grep '^AGE-SECRET-KEY-' ~/.config/sops/age/keys.txt | exocomp secrets add sops/homelab-age
+   ```
+
+2. **Bind the sealed key to `SOPS_AGE_KEY`** in a run-secret set:
+
+   ```bash
+   exocomp run-secret add sops-env SOPS_AGE_KEY sops/homelab-age
+   ```
+
+3. **Attach the binding to the source** so every playbook run, ad-hoc command, reactive rule, and scheduled play against that source inherits `SOPS_AGE_KEY` automatically (or pass `--run-secrets sops-env` per run to override):
+
+   ```bash
+   # Default binding for every run naming source "homelab":
+   exocomp source run-secrets homelab sops-env
+
+   # Or attach explicitly on a single run:
+   exocomp playbook run playbooks/site.yml --source homelab --run-secrets sops-env
+   ```
+
+4. **Declare `community.sops` in the source's `requirements.yml`** so exocomp vendors the collection into `cache/collections/<source>/<hash>` ([Decision 0015](../decisions/0015-per-source-collections.md)):
+
+   ```yaml
+   collections:
+     - name: community.sops
+   ```
+
+   Playbooks can then decrypt SOPS-encrypted files with `community.sops.sops` lookups or `community.sops.load_vars` (and `.sops.yaml` encryption rules stay in Git). At runtime `SOPS_AGE_KEY` lives only in that job's environment, the stream redactor scrubs any matched key bytes as `[redacted · secret]`, and no plaintext age key file touches disk or backups.
