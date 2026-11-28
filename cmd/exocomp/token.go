@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"exocomp.dev/exocomp/internal/pairing"
+	"exocomp.dev/exocomp/internal/service"
 	"exocomp.dev/exocomp/internal/store"
 	"exocomp.dev/exocomp/internal/web"
 	"exocomp.dev/exocomp/internal/wire"
@@ -70,6 +71,23 @@ func newTokenNewCmd() *cobra.Command {
 			}
 			if err != nil {
 				return fmt.Errorf("token new: %w", err)
+			}
+
+			summary := map[string]any{"scope": row.Scope, "prefix": row.Prefix}
+			if row.Host != "" {
+				summary["host"] = row.Host
+			}
+			if row.ExpiresAt != nil {
+				summary["expires_at"] = row.ExpiresAt.UTC().Format(time.RFC3339)
+			}
+			if err := service.New(st, dir, nil).RecordAudit(cmd.Context(), service.AuditInput{
+				Actor:        service.Actor{Kind: service.ActorKindLocal, Face: "cli"},
+				Action:       "create",
+				ResourceKind: "token",
+				ResourceName: row.Name,
+				Summary:      summary,
+			}); err != nil {
+				return fmt.Errorf("token new: record audit: %w", err)
 			}
 
 			// The self-signed certificate is generated now, so the operator has
@@ -204,6 +222,14 @@ func newTokenRevokeCmd() *cobra.Command {
 				}
 				return err
 			}
+			if err := service.New(st, "", nil).RecordAudit(cmd.Context(), service.AuditInput{
+				Actor:        service.Actor{Kind: service.ActorKindLocal, Face: "cli"},
+				Action:       "revoke",
+				ResourceKind: "token",
+				ResourceName: args[0],
+			}); err != nil {
+				return fmt.Errorf("token revoke: record audit: %w", err)
+			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "revoked %q; its sessions are dead\n", args[0])
 			return nil
 		},
@@ -243,6 +269,24 @@ func newTokenRotateCmd() *cobra.Command {
 			}
 			if err != nil {
 				return fmt.Errorf("token rotate: %w", err)
+			}
+
+			summary := map[string]any{
+				"scope":      row.Scope,
+				"prefix":     row.Prefix,
+				"set_expiry": setExpiry,
+			}
+			if row.ExpiresAt != nil {
+				summary["expires_at"] = row.ExpiresAt.UTC().Format(time.RFC3339)
+			}
+			if err := service.New(st, dir, nil).RecordAudit(cmd.Context(), service.AuditInput{
+				Actor:        service.Actor{Kind: service.ActorKindLocal, Face: "cli"},
+				Action:       "rotate",
+				ResourceKind: "token",
+				ResourceName: row.Name,
+				Summary:      summary,
+			}); err != nil {
+				return fmt.Errorf("token rotate: record audit: %w", err)
 			}
 
 			fingerprint, err := web.Fingerprint(dir)

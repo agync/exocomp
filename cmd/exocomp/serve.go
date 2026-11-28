@@ -112,6 +112,13 @@ const defaultSweepInterval = 30 * time.Second
 // lands within the same window.
 const deadmanInterval = 30 * time.Second
 
+// defaultAuditRetention bounds how long audit_log rows are kept before
+// periodic pruning; 0 disables pruning.
+const (
+	defaultAuditRetention = 90 * 24 * time.Hour
+	auditPruneInterval    = time.Hour
+)
+
 // defaultLeaseTTL is how long the cross-host active lease stays live without a
 // renew, and defaultLeaseRenew how often the active daemon refreshes it. The
 // renew is a third of the TTL so two renews can be lost — a GC pause, a slow
@@ -145,6 +152,7 @@ type serveOptions struct {
 	webInsecure    bool
 	secretStaging  string
 	checkCanary    string
+	auditRetention time.Duration
 }
 
 func defaultServeOptions() serveOptions {
@@ -157,6 +165,7 @@ func defaultServeOptions() serveOptions {
 		leaseTTL:       defaultLeaseTTL,
 		leaseRenew:     defaultLeaseRenew,
 		secretStaging:  string(executor.StagingAuto),
+		auditRetention: defaultAuditRetention,
 	}
 }
 
@@ -215,6 +224,8 @@ func newServeCmd() *cobra.Command {
 		"where a run-secret staged as a file lands: auto, tmpfs, or disk (auto falls back to disk, loudly, when tmpfs is unusable)")
 	cmd.Flags().StringVar(&opts.checkCanary, "check-canary", "",
 		"ip:port dialed before a check sweep declares targets down (empty: disabled) — a lost uplink would otherwise read as mass-down")
+	cmd.Flags().DurationVar(&opts.auditRetention, "audit-retention", opts.auditRetention,
+		"how long audit log entries are retained before pruning (0: never prune)")
 	return cmd
 }
 
@@ -248,6 +259,45 @@ func validateCheckCanary(canary string) error {
 	return nil
 }
 
+func validateAuditRetention(d time.Duration) error {
+	if d < 0 {
+		return fmt.Errorf("--audit-retention must be >= 0 (got %s)", d)
+	}
+	return nil
+}
+
+func pruneAuditLog(ctx context.Context, st *store.Store, retention time.Duration, now time.Time, out, _ io.Writer) (int64, error) {
+	if retention <= 0 {
+		return 0, nil
+	}
+	pruned, err := st.PruneAudit(ctx, now.UTC().Add(-retention))
+	if err != nil {
+		return 0, err
+	}
+	if pruned > 0 && out != nil {
+		_, _ = fmt.Fprintf(out, "pruned %d audit log entry(ies) older than %s\n", pruned, retention)
+	}
+	return pruned, nil
+}
+
+func sweepAuditRetention(ctx context.Context, st *store.Store, retention, interval time.Duration, out, warn io.Writer) {
+	if retention <= 0 || interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if _, err := pruneAuditLog(ctx, st, retention, time.Now().UTC(), out, warn); err != nil && ctx.Err() == nil && warn != nil {
+			_, _ = fmt.Fprintf(warn, "WARNING: prune audit log: %v\n", err)
+		}
+	}
+}
+
 func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -258,6 +308,10 @@ func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err 
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
+
+	if err := validateAuditRetention(opts.auditRetention); err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 
 	dir, err := dataDir()
 	if err != nil {
@@ -374,6 +428,10 @@ func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err 
 
 	if err := flagStaleLocks(ctx, st, warn); err != nil {
 		return err
+	}
+
+	if _, err := pruneAuditLog(ctx, st, opts.auditRetention, time.Now().UTC(), out, warn); err != nil {
+		return fmt.Errorf("serve: prune audit log: %w", err)
 	}
 
 	// Finish a DEK rotation an earlier crash left half-applied before opening the
@@ -573,6 +631,12 @@ func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err 
 		dm.Run(jobCtx, deadmanInterval)
 	}()
 
+	auditDone := make(chan struct{})
+	go func() {
+		defer close(auditDone)
+		sweepAuditRetention(jobCtx, st, opts.auditRetention, auditPruneInterval, out, warn)
+	}()
+
 	// The step-ledger sequencer runs here, after the boot job-sweep (openJobStore
 	// retired interrupted rows) and after the queue's workers are draining: its
 	// first pass is ResumeAll, so a workflow a crash left mid-flight continues
@@ -609,6 +673,7 @@ func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err 
 	<-seqDone
 	<-leaseDone
 	<-dmDone
+	<-auditDone
 	if err == nil {
 		err = webFailure
 	}
