@@ -179,6 +179,15 @@ type AnsibleOptions struct {
 	// (tofu_output.go: a nil OutputSealer suppresses rather than leaks). Resolved
 	// by the caller from the envelope; the driver never reads the store.
 	OutputSealer OutputSealer
+	// FleetSSHKey holds the unsealed fleet SSH private key PEM served through an
+	// in-memory per-job ssh-agent (SSH_AUTH_SOCK) and never written to disk.
+	// Skipped when Spec.SSHIdentityFiles is non-empty so --ssh-identity keeps
+	// strict isolation.
+	FleetSSHKey []byte
+	// KnownHosts is the OpenSSH known_hosts file content rendered from the
+	// recorded host-key store. When non-empty, written into the private dir
+	// (0400) and pinned via ANSIBLE_SSH_ARGS.
+	KnownHosts string
 }
 
 // Ansible runs playbooks through ansible-playbook. It builds the invocation
@@ -236,18 +245,36 @@ func (a *Ansible) Run(ctx context.Context, spec Spec, sink EventSink) (Result, e
 		return Result{}, err
 	}
 
+	knownHostsPath, err := writeKnownHostsFile(private, a.opts.KnownHosts)
+	if err != nil {
+		return Result{}, err
+	}
+
+	sshAuthSock := ""
+	if len(a.opts.FleetSSHKey) > 0 && len(spec.SSHIdentityFiles) == 0 {
+		sockPath, stopAgent, err := startFleetSSHAgent(private, a.opts.FleetSSHKey)
+		if err != nil {
+			return Result{}, err
+		}
+		defer stopAgent()
+		sshAuthSock = sockPath
+	}
+
 	argv := make([]string, 0, len(spec.Argv)+len(extra))
 	argv = append(argv, bin)
 	argv = append(argv, spec.Argv[1:]...)
 	argv = append(argv, extra...)
 
-	explicit, err := a.explicitEnv()
+	explicit, err := a.explicitEnv(sshAuthSock)
 	if err != nil {
 		return Result{}, err
 	}
 
 	spec.Argv = argv
 	spec.Env = ansibleEnv(os.Environ(), explicit, a.opts.CollectionsPath)
+	if knownHostsPath != "" {
+		spec.Env = appendAnsibleSSHArgs(spec.Env, knownHostsPath)
+	}
 	if a.opts.VenvBin != "" {
 		spec.Env = prependPath(spec.Env, a.opts.VenvBin)
 	}
@@ -385,18 +412,34 @@ func prependEnvList(env []string, name, value string) []string {
 
 // explicitEnv is the caller's own env entries plus the credential-plane
 // binding, the run secrets appended last so a bound provider variable wins over
-// an incidental one the operator set by hand.
-func (a *Ansible) explicitEnv() ([]string, error) {
+// an incidental one the operator set by hand, and SSH_AUTH_SOCK when the
+// in-process fleet ssh-agent is active for this run.
+func (a *Ansible) explicitEnv(sshAuthSock string) ([]string, error) {
 	secretEnv, err := runSecretEnv(a.opts.RunSecrets)
 	if err != nil {
 		return nil, err
 	}
-	if len(secretEnv) == 0 {
+	if len(secretEnv) == 0 && sshAuthSock == "" {
 		return a.opts.Env, nil
 	}
-	out := make([]string, 0, len(a.opts.Env)+len(secretEnv))
-	out = append(out, a.opts.Env...)
-	return append(out, secretEnv...), nil
+	out := make([]string, 0, len(a.opts.Env)+len(secretEnv)+1)
+	sockPrefix := sshAuthSockEnv + "="
+	for _, kv := range a.opts.Env {
+		if sshAuthSock != "" && strings.HasPrefix(kv, sockPrefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for _, kv := range secretEnv {
+		if sshAuthSock != "" && strings.HasPrefix(kv, sockPrefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if sshAuthSock != "" {
+		out = append(out, sockPrefix+sshAuthSock)
+	}
+	return out, nil
 }
 
 // binary validates the spec and resolves the executable to run.

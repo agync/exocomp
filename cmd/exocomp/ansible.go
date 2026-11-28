@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"time"
 
 	"exocomp.dev/exocomp/internal/deps"
@@ -25,7 +28,7 @@ func newAnsibleDriver(dataDir string, env *secrets.Envelope, vaultProject string
 	collections deps.Collections,
 	extraVars map[string]string, tolerateUnreachable bool,
 	captures []executor.AnsibleCapture, sealer executor.OutputSealer,
-	caps executor.Caps) (executor.Driver, [][]byte, error) {
+	caps executor.Caps, extraOpts ...func(*executor.AnsibleOptions)) (executor.Driver, [][]byte, error) {
 	opts := executor.AnsibleOptions{
 		VaultID:             executor.DefaultVaultID,
 		CollectionsPath:     ansibleCollectionsPath(dataDir, collections),
@@ -38,6 +41,11 @@ func newAnsibleDriver(dataDir string, env *secrets.Envelope, vaultProject string
 		// fail-safe direction (internal/executor/ansible.go: captureActive).
 		Captures:     captures,
 		OutputSealer: sealer,
+	}
+	for _, fn := range extraOpts {
+		if fn != nil {
+			fn(&opts)
+		}
 	}
 	// A source that declared Python dependencies runs inside its per-source uv
 	// venv (Decision 0011): the venv's ansible-playbook, interpreter, and PATH. A
@@ -134,13 +142,63 @@ func (d ansibleJobDriver) Run(ctx context.Context, spec executor.Spec, sink exec
 	if err != nil {
 		return executor.Result{}, err
 	}
-	drv, derived, err := newAnsibleDriver(d.dataDir, d.env, job.Args.VaultProject, runSecrets, inventoryArtifact, venv, collections, job.Args.ExtraVars, job.Args.TolerateUnreachable, captures, sealer, caps)
+
+	var fleetSSHKey []byte
+	if d.env != nil && len(spec.SSHIdentityFiles) == 0 && len(job.Args.SSHIdentityFiles) == 0 {
+		row, err := d.store.GetSecret(ctx, fleetKeySecret)
+		switch {
+		case err == nil:
+			if row.Kind != fleetKeyKind {
+				return executor.Result{}, fmt.Errorf("fleet ssh key %q has kind %q, want %s",
+					fleetKeySecret, row.Kind, fleetKeyKind)
+			}
+			pt, err := d.env.OpenSecret(secrets.SealedSecret{
+				Name: row.Name, Kind: row.Kind, Nonce: row.Nonce, Ciphertext: row.Ciphertext,
+			})
+			if err != nil {
+				return executor.Result{}, fmt.Errorf("open fleet ssh key %q: %w", fleetKeySecret, err)
+			}
+			fleetSSHKey = pt
+			defer clear(fleetSSHKey)
+		case !errors.Is(err, store.ErrNotFound):
+			return executor.Result{}, err
+		}
+	}
+
+	knownHostsRows, err := d.store.ListKnownHosts(ctx)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	knownHosts := store.RenderKnownHosts(knownHostsRows)
+
+	drv, derived, err := newAnsibleDriver(d.dataDir, d.env, job.Args.VaultProject, runSecrets, inventoryArtifact, venv, collections, job.Args.ExtraVars, job.Args.TolerateUnreachable, captures, sealer, caps, func(opts *executor.AnsibleOptions) {
+		opts.FleetSSHKey = fleetSSHKey
+		opts.KnownHosts = knownHosts
+	})
 	if err != nil {
 		return executor.Result{}, err
 	}
 	material := append(derived, secretPlain...)
+	if len(fleetSSHKey) > 0 {
+		material = appendPEMMaterial(material, fleetSSHKey)
+	}
 	if len(material) == 0 {
 		return drv.Run(ctx, spec, sink)
 	}
 	return drv.Run(ctx, spec, runSink{redactor: secrets.NewRedactor(material), next: sink})
+}
+
+// appendPEMMaterial adds the full PEM plus each non-trivial PEM line to the
+// redactor's material: job output is scanned line by line, so a multi-line key
+// would otherwise escape a whole-blob match. Short trailing padding/comment
+// fragments (<12 bytes) are skipped to avoid scrubbing unrelated output tokens.
+func appendPEMMaterial(material [][]byte, pemBytes []byte) [][]byte {
+	material = append(material, pemBytes)
+	for _, line := range bytes.Split(pemBytes, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) >= 12 {
+			material = append(material, trimmed)
+		}
+	}
+	return material
 }
