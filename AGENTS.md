@@ -11,7 +11,9 @@ Start with `docs/index.md` for architecture, decision records, and operations.
 
 Breaking any of these fails review, regardless of how good the change is otherwise.
 
-1. One operator, one binary, no external database — ever. The binary is both client and
+1. One operational trust domain (a solo operator or a co-equal small ops team), one
+   binary, no external database — ever. Solo zero-ceremony operation stays the default
+   (no mandatory IdP, OIDC, or multi-token ceremony). The binary is both client and
    server; run it as a host service, a container, or a unit file, however the host is best
    kept. State is the SQLite file beside it, never a database someone else operates.
 2. Nothing is stored in a bespoke format: plain SQLite, plain restic repos, plain git
