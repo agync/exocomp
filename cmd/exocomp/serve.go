@@ -133,39 +133,47 @@ const (
 
 // serveOptions is what the daemon is started with.
 type serveOptions struct {
-	port           int
-	drainGrace     time.Duration
-	reloadInterval time.Duration
-	sweepInterval  time.Duration
-	dedupWindow    time.Duration
-	approvalTTL    time.Duration
-	leaseTTL       time.Duration
-	leaseRenew     time.Duration
-	forceLease     bool
-	hookAllow      string
-	publicURL      string
-	basePath       string
-	sandbox        string
-	resolverHosts  []string
-	identityAllow  []string
-	webAddr        string
-	webInsecure    bool
-	secretStaging  string
-	checkCanary    string
-	auditRetention time.Duration
+	port                       int
+	drainGrace                 time.Duration
+	reloadInterval             time.Duration
+	sweepInterval              time.Duration
+	dedupWindow                time.Duration
+	approvalTTL                time.Duration
+	leaseTTL                   time.Duration
+	leaseRenew                 time.Duration
+	forceLease                 bool
+	hookAllow                  string
+	publicURL                  string
+	basePath                   string
+	sandbox                    string
+	resolverHosts              []string
+	identityAllow              []string
+	webAddr                    string
+	webInsecure                bool
+	maxJobStreams              int
+	maxJobStreamsPerToken      int
+	maxApprovalStreams         int
+	maxApprovalStreamsPerToken int
+	secretStaging              string
+	checkCanary                string
+	auditRetention             time.Duration
 }
 
 func defaultServeOptions() serveOptions {
 	return serveOptions{
-		drainGrace:     defaultDrainGrace,
-		reloadInterval: defaultReloadInterval,
-		sweepInterval:  defaultSweepInterval,
-		dedupWindow:    reactive.DefaultDedupWindow,
-		approvalTTL:    reactive.DefaultApprovalTTL,
-		leaseTTL:       defaultLeaseTTL,
-		leaseRenew:     defaultLeaseRenew,
-		secretStaging:  string(executor.StagingAuto),
-		auditRetention: defaultAuditRetention,
+		drainGrace:                 defaultDrainGrace,
+		reloadInterval:             defaultReloadInterval,
+		sweepInterval:              defaultSweepInterval,
+		dedupWindow:                reactive.DefaultDedupWindow,
+		approvalTTL:                reactive.DefaultApprovalTTL,
+		leaseTTL:                   defaultLeaseTTL,
+		leaseRenew:                 defaultLeaseRenew,
+		maxJobStreams:              web.DefaultMaxJobStreams,
+		maxJobStreamsPerToken:      web.DefaultMaxJobStreamsPerToken,
+		maxApprovalStreams:         web.DefaultMaxApprovalStreams,
+		maxApprovalStreamsPerToken: web.DefaultMaxApprovalStreamsPerToken,
+		secretStaging:              string(executor.StagingAuto),
+		auditRetention:             defaultAuditRetention,
 	}
 }
 
@@ -206,6 +214,14 @@ func newServeCmd() *cobra.Command {
 		"also serve the token-gated LAN web+API surface here over TLS (Decision 0009); empty starts no web listener")
 	cmd.Flags().BoolVar(&opts.webInsecure, "web-insecure-http", false,
 		"serve the web surface as cleartext HTTP (loud, never the documented path)")
+	cmd.Flags().IntVar(&opts.maxJobStreams, "max-job-streams", opts.maxJobStreams,
+		"maximum concurrent SSE job-event streams across all tokens (1..1024; needs --web-addr)")
+	cmd.Flags().IntVar(&opts.maxJobStreamsPerToken, "max-job-streams-per-token", opts.maxJobStreamsPerToken,
+		"maximum concurrent SSE job-event streams per token (1..--max-job-streams; needs --web-addr)")
+	cmd.Flags().IntVar(&opts.maxApprovalStreams, "max-approval-streams", opts.maxApprovalStreams,
+		"maximum concurrent SSE approvals streams across all tokens (1..1024; needs --web-addr)")
+	cmd.Flags().IntVar(&opts.maxApprovalStreamsPerToken, "max-approval-streams-per-token", opts.maxApprovalStreamsPerToken,
+		"maximum concurrent SSE approvals streams per token (1..--max-approval-streams; needs --web-addr)")
 	cmd.Flags().StringSliceVar(&opts.resolverHosts, "resolver-allow-domain", nil,
 		"extra package index host the dependency resolvers may reach through the sandbox proxy (repeatable), "+
 			"beyond pypi.org, files.pythonhosted.org and the Ansible Galaxy hosts")
@@ -298,6 +314,28 @@ func sweepAuditRetention(ctx context.Context, st *store.Store, retention, interv
 	}
 }
 
+func validateStreamCapPair(totalFlag, perTokenFlag string, total, perToken int) error {
+	if total < 1 || total > web.MaxStreamCap {
+		return fmt.Errorf("--%s must be between 1 and %d (got %d)", totalFlag, web.MaxStreamCap, total)
+	}
+	if perToken < 1 || perToken > web.MaxStreamCap {
+		return fmt.Errorf("--%s must be between 1 and %d (got %d)", perTokenFlag, web.MaxStreamCap, perToken)
+	}
+	if perToken > total {
+		return fmt.Errorf("--%s (%d) cannot exceed --%s (%d)", perTokenFlag, perToken, totalFlag, total)
+	}
+	return nil
+}
+
+func validateStreamCaps(opts serveOptions) error {
+	if err := validateStreamCapPair("max-job-streams", "max-job-streams-per-token",
+		opts.maxJobStreams, opts.maxJobStreamsPerToken); err != nil {
+		return err
+	}
+	return validateStreamCapPair("max-approval-streams", "max-approval-streams-per-token",
+		opts.maxApprovalStreams, opts.maxApprovalStreamsPerToken)
+}
+
 func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -310,6 +348,9 @@ func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err 
 	defer signal.Stop(hup)
 
 	if err := validateAuditRetention(opts.auditRetention); err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	if err := validateStreamCaps(opts); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 
@@ -550,7 +591,14 @@ func runServe(ctx context.Context, out, warn io.Writer, opts serveOptions) (err 
 	// loopback state backend above stays loopback-only and takes no LAN token.
 	var surface *webSurface
 	if opts.webAddr != "" {
-		surface, err = startWebSurface(ctx, st, env, dir, engine, cordon, newNtfySeam(st, env), opts.basePath, opts.webAddr, opts.webInsecure, identityAllow, warn)
+		caps := streamCaps{
+			maxJobStreams:              opts.maxJobStreams,
+			maxJobStreamsPerToken:      opts.maxJobStreamsPerToken,
+			maxApprovalStreams:         opts.maxApprovalStreams,
+			maxApprovalStreamsPerToken: opts.maxApprovalStreamsPerToken,
+		}
+		surface, err = startWebSurfaceWithCaps(ctx, st, env, dir, engine, cordon, newNtfySeam(st, env),
+			opts.basePath, opts.webAddr, opts.webInsecure, identityAllow, caps, warn)
 		if err != nil {
 			shutdownCtx, cancel := context.WithTimeout(finalCtx, shutdownGrace)
 			defer cancel()
