@@ -478,7 +478,7 @@ func (s *Server) handleWorkspacePlan(w http.ResponseWriter, r *http.Request) {
 		// a consumable artifact post-run, exactly as a bearer-token plan does —
 		// a browser operator and an API caller reach the same sealed-plan path.
 		Trigger: service.TriggerAPI,
-		Actor:   service.Actor{Kind: service.ActorKindToken, Name: ident.token.Name},
+		Actor:   service.Actor{Kind: service.ActorKindToken, Name: ident.token.Name, Face: "web"},
 	})
 	if err != nil {
 		s.fail(w, r, err)
@@ -573,7 +573,7 @@ func (s *Server) handleWorkspaceApply(w http.ResponseWriter, r *http.Request) {
 		Timeout:         timeout,
 		SavedPlan:       saved,
 		Gate:            gate,
-		Actor:           service.Actor{Kind: service.ActorKindToken, Name: ident.token.Name},
+		Actor:           service.Actor{Kind: service.ActorKindToken, Name: ident.token.Name, Face: "web"},
 	}, func(context.Context) ([]string, *store.Artifact, func(), error) {
 		if saved == nil {
 			return executor.TofuArgv("apply", "-auto-approve"), nil, func() {}, nil
@@ -705,7 +705,7 @@ func (s *Server) handleWorkspaceDestroy(w http.ResponseWriter, r *http.Request) 
 		RunnerName:     r.PostFormValue("runner"),
 		IdempotencyKey: idempotencyKey(r, routeDestroy),
 		Timeout:        timeout,
-		Actor:          service.Actor{Kind: service.ActorKindToken, Name: ident.token.Name},
+		Actor:          service.Actor{Kind: service.ActorKindToken, Name: ident.token.Name, Face: "web"},
 	})
 	if err != nil {
 		s.fail(w, r, err)
