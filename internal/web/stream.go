@@ -33,30 +33,38 @@ const approvalsStreamPoll = 2 * time.Second
 // be silently killed by any intermediary's idle timeout.
 const approvalsStreamHeartbeat = 30 * time.Second
 
-// maxApprovalStreams bounds concurrent approvals streams per process. Each one
-// polls ListApprovals every approvalsStreamPoll, so without a cap a fleet of
+// maxApprovalStreams supplies the default concurrent approvals-stream limit per
+// process when ServeOptions leaves it unset (enforced via Server fields). Each
+// one polls ListApprovals every approvalsStreamPoll, so without a cap a fleet of
 // stale tabs multiplies the load on the one-connection store pool forever.
 const maxApprovalStreams = 8
 
-// maxApprovalStreamsPerToken bounds concurrent approvals streams per token id,
-// so one identity cannot hold every slot and a readonly session cannot starve
-// an operator's stream. Four per identity still leaves the other half of the
-// total for a second identity's tabs; an operator who actually needs more
-// tailed surfaces than that closes a tab instead of stacking streams.
+// maxApprovalStreamsPerToken supplies the default per-token limit on
+// concurrent approvals streams when ServeOptions leaves it unset, so one
+// identity cannot hold every slot and a readonly session cannot starve an
+// operator's stream. Four per identity leaves half the default total for a
+// second identity's tabs.
 const maxApprovalStreamsPerToken = 4
 
-// maxJobStreams bounds concurrent job-event tails per process. Each one polls
-// ListJobEvents every streamPoll (300ms — six times the approvals cadence), so
-// the same stale-tab fleet is worse here: a handful of stuck job pages hammers
-// the one-connection store pool at the queue's own polling speed. The per-token
-// sub-cap keeps one identity from holding every slot, as with approvals.
+// maxJobStreams supplies the default concurrent job-event tail limit per
+// process when ServeOptions leaves it unset. Each one polls ListJobEvents every
+// streamPoll (300ms — six times the approvals cadence), so stale tabs multiply
+// load on the one-connection store pool even faster.
 const maxJobStreams = 8
 
-// maxJobStreamsPerToken bounds concurrent job tails per token id. Job tails
-// are the more expensive stream (300ms poll against a 12h stuck-tab lifetime),
-// so the per-token ceiling matches the approvals one for the same reason: one
-// identity cannot crowd out another's live tail.
+// maxJobStreamsPerToken supplies the default per-token limit on concurrent job
+// tails when ServeOptions leaves it unset, preventing one identity from crowding
+// out another's live tail across a 12h lifetime.
 const maxJobStreamsPerToken = 4
+
+// Default SSE stream limits and upper bound exported for `exocomp serve` flags.
+const (
+	DefaultMaxApprovalStreams         = maxApprovalStreams
+	DefaultMaxApprovalStreamsPerToken = maxApprovalStreamsPerToken
+	DefaultMaxJobStreams              = maxJobStreams
+	DefaultMaxJobStreamsPerToken      = maxJobStreamsPerToken
+	MaxStreamCap                      = 1024
+)
 
 // streamMaxLifetime bounds one attached stream regardless of the job, so a
 // credential that is never revoked still cannot hold a socket forever. A client
@@ -148,7 +156,7 @@ func (s *Server) tailJobEvents(w http.ResponseWriter, r *http.Request, id int64,
 	// made. The decrement is deferred so every exit path releases a slot.
 	if hasIdent {
 		s.jobStreamsMu.Lock()
-		if s.jobStreamsByToken[ident.token.ID] >= maxJobStreamsPerToken {
+		if s.jobStreamsByToken[ident.token.ID] >= s.maxJobStreamsPerToken {
 			s.jobStreamsMu.Unlock()
 			s.refuseJobStream(w, r, api)
 			return
@@ -156,7 +164,7 @@ func (s *Server) tailJobEvents(w http.ResponseWriter, r *http.Request, id int64,
 		s.jobStreamsByToken[ident.token.ID]++
 		s.jobStreamsMu.Unlock()
 	}
-	if n := s.jobStreams.Add(1); n > maxJobStreams {
+	if n := s.jobStreams.Add(1); n > int64(s.maxJobStreams) {
 		s.jobStreams.Add(-1)
 		if hasIdent {
 			s.jobStreamsMu.Lock()
@@ -338,7 +346,7 @@ func (s *Server) tailApprovals(w http.ResponseWriter, r *http.Request, flusher h
 	// slot.
 	if hasIdent {
 		s.approvalStreamsMu.Lock()
-		if s.approvalStreamsByToken[ident.token.ID] >= maxApprovalStreamsPerToken {
+		if s.approvalStreamsByToken[ident.token.ID] >= s.maxApprovalStreamsPerToken {
 			s.approvalStreamsMu.Unlock()
 			s.refuseApprovalStream(w, r, api)
 			return
@@ -346,7 +354,7 @@ func (s *Server) tailApprovals(w http.ResponseWriter, r *http.Request, flusher h
 		s.approvalStreamsByToken[ident.token.ID]++
 		s.approvalStreamsMu.Unlock()
 	}
-	if n := s.approvalStreams.Add(1); n > maxApprovalStreams {
+	if n := s.approvalStreams.Add(1); n > int64(s.maxApprovalStreams) {
 		s.approvalStreams.Add(-1)
 		if hasIdent {
 			s.approvalStreamsMu.Lock()
