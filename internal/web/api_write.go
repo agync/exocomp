@@ -1125,6 +1125,14 @@ func (s *Server) apiSilenceCreate(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	summary := map[string]any{
+		"scope_kind": sil.ScopeKind,
+		"expires_at": sil.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+	if err := s.recordAPIAudit(r, "create", "silence", strconv.FormatInt(sil.ID, 10), summary); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.apiSuccess(w, kindSilence, wire.NewSilenceList([]store.Silence{sil})[0])
 }
 
@@ -1138,6 +1146,10 @@ func (s *Server) apiSilenceDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteSilence(r.Context(), id); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "silence", strconv.FormatInt(id, 10), nil); err != nil {
 		s.apiFail(w, err)
 		return
 	}
@@ -1205,6 +1217,14 @@ func (s *Server) apiMuteCreate(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	summary := map[string]any{
+		"scope_kind": m.ScopeKind,
+		"expires_at": m.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+	if err := s.recordAPIAudit(r, "create", "mute", strconv.FormatInt(m.ID, 10), summary); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.apiSuccess(w, kindMute, wire.NewMuteList([]store.NotifyMute{m})[0])
 }
 
@@ -1248,6 +1268,10 @@ func (s *Server) apiMuteDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteNotifyMute(r.Context(), id); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "mute", strconv.FormatInt(id, 10), nil); err != nil {
 		s.apiFail(w, err)
 		return
 	}
@@ -1438,6 +1462,12 @@ func (s *Server) apiCheckCreate(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	if err := s.recordAPIAudit(r, "create", "check", created.Name, map[string]any{
+		"kind": created.Kind, "interval_s": created.IntervalS, "targets": len(created.Targets),
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.apiSuccess(w, wire.KindCheck, view)
 }
 
@@ -1474,6 +1504,12 @@ func (s *Server) apiCheckUpdate(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
+	if err := s.recordAPIAudit(r, "update", "check", updated.Name, map[string]any{
+		"kind": updated.Kind, "interval_s": updated.IntervalS, "targets": len(updated.Targets),
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.apiSuccess(w, wire.KindCheck, view)
 }
 
@@ -1504,13 +1540,26 @@ func (s *Server) apiCheckSetEnabled(w http.ResponseWriter, r *http.Request, enab
 		s.apiFail(w, err)
 		return
 	}
+	action := "disable"
+	if enabled {
+		action = "enable"
+	}
+	if err := s.recordAPIAudit(r, action, "check", name, nil); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.apiSuccess(w, wire.KindCheck, view)
 }
 
 // apiCheckDelete removes a check; the FK cascades its state rows. An unknown
 // name is a 404, never a silent success.
 func (s *Server) apiCheckDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteCheck(r.Context(), r.PathValue("name")); err != nil {
+	name := r.PathValue("name")
+	if err := s.store.DeleteCheck(r.Context(), name); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "check", name, nil); err != nil {
 		s.apiFail(w, err)
 		return
 	}
@@ -1614,6 +1663,12 @@ func (s *Server) apiNetgroupCreate(w http.ResponseWriter, r *http.Request) {
 		s.checkWriteFail(w, err)
 		return
 	}
+	if err := s.recordAPIAudit(r, "create", "netgroup", g.Name, map[string]any{
+		"prefixes": len(g.Prefixes), "excludes": len(g.Excludes),
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.apiSuccess(w, wire.KindNetgroup, wire.NewNetgroupList([]store.Netgroup{g})[0])
 }
 
@@ -1634,12 +1689,23 @@ func (s *Server) apiNetgroupUpdate(w http.ResponseWriter, r *http.Request) {
 		s.checkWriteFail(w, err)
 		return
 	}
+	if err := s.recordAPIAudit(r, "update", "netgroup", g.Name, map[string]any{
+		"prefixes": len(g.Prefixes), "excludes": len(g.Excludes),
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
 	s.apiSuccess(w, wire.KindNetgroup, wire.NewNetgroupList([]store.Netgroup{g})[0])
 }
 
 // apiNetgroupDelete removes a named CIDR set. An unknown name is a 404.
 func (s *Server) apiNetgroupDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteNetgroup(r.Context(), r.PathValue("name")); err != nil {
+	name := r.PathValue("name")
+	if err := s.store.DeleteNetgroup(r.Context(), name); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "delete", "netgroup", name, nil); err != nil {
 		s.apiFail(w, err)
 		return
 	}
