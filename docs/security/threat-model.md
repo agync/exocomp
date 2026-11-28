@@ -12,8 +12,9 @@ exocomp's security posture of record: the assets it protects, the trust boundari
 draws, the adversaries and threats it considers, the mitigations in place for each, and the
 residuals it knowingly accepts.
 
-Threats are ranked by realistic risk to a **solo homelab operator** running one container on
-one host, not by theoretical CVSS. The threat catalog below numbers every threat sequentially
+Threats are ranked by realistic risk to **one operational trust domain** (a solo homelab
+operator or a co-equal small ops team) running one container on one host, not by theoretical
+CVSS. The threat catalog below numbers every threat sequentially
 (`T1`, `T2`, …) in document order; each entry names the mitigation in place today, pinned by a
 regression test, and where a gap remains it is recorded as an accepted residual under the
 threat's section.
@@ -41,17 +42,19 @@ threat's section.
 - **Daemon context vs. job sandbox.** Untrusted-source-derived code (dependency resolution,
   playbooks, tofu) runs under the nono/Landlock job sandbox tier, never in the daemon's own
   privilege.
-- **LAN/tailnet web surface vs. the operator.** The web and `/api/v1` listeners are reachable
-  on the LAN or tailnet before authentication; only the operator's credential crosses into
-  authenticated state.
+- **LAN/tailnet web surface vs. the trust domain.** The web and `/api/v1` listeners are reachable
+  on the LAN or tailnet before authentication; only a minted token (or session bootstrapped from
+  one) crosses into authenticated state.
 - **Scoped token vs. its scope.** A delegated agent or script holds a bearer token scoped to
   specific verbs. The boundary is that a token cannot exceed its scope — most sharply, that
   the scope which enqueues a gated apply cannot also settle the gate.
-- **The operator is trusted.** exocomp serves one operator. An `operator`-scope token is
-  trusted to run arbitrary commands as the daemon's user, on the daemon's host and on every
-  host its runs reach, with `--become` wherever that user may escalate. In the rootless
-  container (`UserNS=keep-id`) root is the same uid as the exocomp user, which already owns
-  every secret and setting. Multi-tenant use and a hostile operator are out of scope.
+- **The trust domain is trusted.** exocomp serves one operational trust domain (a solo operator or
+  small co-equal ops team; [Decision 0028](../decisions/0028-single-trust-domain-and-solo-default.md)).
+  An `operator`-scope token is trusted to run arbitrary commands as the daemon's user, on the
+  daemon's host and on every host its runs reach, with `--become` wherever that user may
+  escalate. In the rootless container (`UserNS=keep-id`) root is the same uid as the exocomp
+  user, which already owns every secret and setting. Multi-tenant use and a hostile operator are
+  out of scope.
 - **External trust.** Forge SSH host keys, git allowed-signers, and (optionally) an OpenBao
   Transit key sit outside the box; each is trusted only under an explicit, verifiable pin.
 
@@ -68,7 +71,8 @@ threat's section.
   across workspaces, or re-pinning a login to an endpoint of its choosing.
 
 Out of scope: root on the running host; an operator-scope token holder acting against the
-operator; side-channel timing attacks against opaque 128-bit token ids (see T27).
+trust domain (untrusted teams isolate by running separate instances); side-channel timing
+attacks against opaque 128-bit token ids (see T27).
 
 ## Envelope
 
