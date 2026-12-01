@@ -228,26 +228,19 @@ func (s *Server) tailJobEvents(w http.ResponseWriter, r *http.Request, id int64,
 	for {
 		// Re-resolve before every read: auth used to be resolved once, at attach,
 		// so a leaked token's holder kept reading a job's log across the revoke
-		// meant to cut it off. This is a token-row read with no
-		// KDF, so it costs one indexed SELECT per poll.
+		// meant to cut it off. This is a token-row read with no KDF, costing
+		// one indexed SELECT per idle poll (two when emitting new output or done).
 		now := s.now()
 		if !now.Before(deadline) {
 			return
 		}
-		if ident.via == "session" {
-			// A browser session is re-resolved per poll, not just its token
-			// row: resolve() also enforces the session's own expiry stamp and
-			// the credential-epoch pin, so a rotated token — whose row stays
-			// Active — ends the stream the way a revoke does. No KDF runs on
-			// the cookie path, so the per-poll cost is unchanged.
-			if _, err := s.resolve(r); err != nil {
-				return
-			}
-		} else if hasIdent {
-			row, err := s.authenticateRow(r.Context(), ident.token.ID, "", now)
-			if err != nil || row.CredentialEpoch() != attachedEpoch {
-				return
-			}
+		// A browser session re-resolves per poll (expiry + credential-epoch pin);
+		// a bearer token re-reads its row with no KDF and checks CredentialEpoch.
+		if !s.streamAuthValid(r, ident, hasIdent, attachedEpoch) {
+			return
+		}
+		if s.beforeStreamRead != nil {
+			s.beforeStreamRead()
 		}
 
 		events, err := s.store.ListJobEvents(r.Context(), id)
@@ -256,6 +249,18 @@ func (s *Server) tailJobEvents(w http.ResponseWriter, r *http.Request, id int64,
 		}
 		current, err := s.store.GetJob(r.Context(), id)
 		if err != nil {
+			return
+		}
+		hasNew := false
+		for _, e := range events {
+			if e.Seq > cursor {
+				hasNew = true
+				break
+			}
+		}
+		// Re-verify after ListJobEvents/GetJob so a rotation or revoke landing
+		// during the reads cannot let those events or done reach the wire.
+		if (hasNew || current.State.Terminal()) && !s.streamAuthValid(r, ident, hasIdent, attachedEpoch) {
 			return
 		}
 		// The same bandFor re-render the server-rendered tail applies, so a
@@ -415,20 +420,11 @@ func (s *Server) tailApprovals(w http.ResponseWriter, r *http.Request, flusher h
 		if !now.Before(deadline) {
 			return
 		}
-		if ident.via == "session" {
-			// A browser session is re-resolved per poll, not just its token
-			// row: resolve() also enforces the session's own expiry stamp and
-			// the credential-epoch pin, so a rotated token — whose row stays
-			// Active — ends the stream the way a revoke does. No KDF runs on
-			// the cookie path, so the per-poll cost is unchanged.
-			if _, err := s.resolve(r); err != nil {
-				return
-			}
-		} else if hasIdent {
-			row, err := s.authenticateRow(r.Context(), ident.token.ID, "", now)
-			if err != nil || row.CredentialEpoch() != attachedEpoch {
-				return
-			}
+		if !s.streamAuthValid(r, ident, hasIdent, attachedEpoch) {
+			return
+		}
+		if s.beforeStreamRead != nil {
+			s.beforeStreamRead()
 		}
 
 		rows, err := s.store.ListApprovals(r.Context(), true)
@@ -453,6 +449,10 @@ func (s *Server) tailApprovals(w http.ResponseWriter, r *http.Request, flusher h
 				last = payload
 				flusher.Flush()
 			} else {
+				// Re-verify after ListApprovals so a rotation/revoke during the read never emits.
+				if !s.streamAuthValid(r, ident, hasIdent, attachedEpoch) {
+					return
+				}
 				last = payload
 				if _, err := fmt.Fprintf(w, "event: approvals\ndata: %s\n\n", payload); err != nil {
 					return
@@ -461,6 +461,10 @@ func (s *Server) tailApprovals(w http.ResponseWriter, r *http.Request, flusher h
 				flusher.Flush()
 			}
 		} else if !bytes.Equal(payload, last) {
+			// Re-verify after ListApprovals so a rotation/revoke during the read never emits.
+			if !s.streamAuthValid(r, ident, hasIdent, attachedEpoch) {
+				return
+			}
 			last = payload
 			if _, err := fmt.Fprintf(w, "event: approvals\ndata: %s\n\n", payload); err != nil {
 				return
@@ -486,6 +490,20 @@ func (s *Server) tailApprovals(w http.ResponseWriter, r *http.Request, flusher h
 			}
 		}
 	}
+}
+
+// streamAuthValid checks that a live stream's session or bearer credential
+// remains active and pinned to the credential epoch captured at attach.
+func (s *Server) streamAuthValid(r *http.Request, ident identity, hasIdent bool, attachedEpoch int64) bool {
+	if ident.via == "session" {
+		_, err := s.resolve(r)
+		return err == nil
+	}
+	if hasIdent {
+		row, err := s.authenticateRow(r.Context(), ident.token.ID, "", s.now())
+		return err == nil && row.CredentialEpoch() == attachedEpoch
+	}
+	return true
 }
 
 // refuseApprovalStream answers an over-cap approvals stream the way its face

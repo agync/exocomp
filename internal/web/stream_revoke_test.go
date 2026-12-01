@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"exocomp.dev/exocomp/internal/queue"
+	"exocomp.dev/exocomp/internal/reactive"
 	"exocomp.dev/exocomp/internal/store"
 	"exocomp.dev/exocomp/internal/wire"
 )
@@ -600,5 +603,200 @@ func TestJobStreamAPIRefusalIsWireEnvelope(t *testing.T) {
 	}
 	if env.Error.Code != wire.CodeStreamsOverCap {
 		t.Fatalf("over-cap stream refusal code = %q, want %q", env.Error.Code, wire.CodeStreamsOverCap)
+	}
+}
+
+// TestJobStreamRotateBetweenAuthAndReadDoesNotLeak deterministically exercises
+// the check-then-read window between tailJobEvents' pre-read auth check and
+// ListJobEvents. A rotation + post-rotation event landing inside that window
+// must end the stream before emitting "after-rotate".
+func TestJobStreamRotateBetweenAuthAndReadDoesNotLeak(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	job, err := h.queue.EnqueueGated(ctx, queue.Spec{
+		Runbook: "deploy-app", Kind: "shell", Trigger: "manual", Argv: []string{"/bin/true"},
+	})
+	if err != nil {
+		t.Fatalf("EnqueueGated: %v", err)
+	}
+
+	var armed atomic.Bool
+	var hookOnce sync.Once
+	hookRan := make(chan struct{})
+	hookErr := make(chan error, 1)
+	h.server.beforeStreamRead = func() {
+		if !armed.Load() {
+			return
+		}
+		hookOnce.Do(func() {
+			defer close(hookRan)
+			if _, _, err := RotateToken(ctx, h.store, "leaked", 0, false); err != nil {
+				hookErr <- fmt.Errorf("RotateToken: %w", err)
+				return
+			}
+			if _, err := h.store.AppendJobEvent(ctx, store.JobEvent{
+				JobID: job.ID, Level: store.LevelInfo, Msg: "after-rotate",
+			}); err != nil {
+				hookErr <- fmt.Errorf("AppendJobEvent: %w", err)
+			}
+		})
+	}
+
+	ts := httptest.NewServer(h.server.Handler())
+	defer ts.Close()
+
+	token := h.mint(t, "leaked", "readonly")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/jobs/"+itoa64(job.ID)+"/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200", resp.StatusCode)
+	}
+
+	if _, err := h.store.AppendJobEvent(ctx, store.JobEvent{
+		JobID: job.ID, Level: store.LevelInfo, Msg: "before-rotate",
+	}); err != nil {
+		t.Fatalf("AppendJobEvent before-rotate: %v", err)
+	}
+
+	scan := bufio.NewScanner(resp.Body)
+	lines := make(chan string, 64)
+	go func() {
+		defer close(lines)
+		for scan.Scan() {
+			lines <- scan.Text()
+		}
+	}()
+	if !waitFor(lines, "before-rotate", 3*time.Second) {
+		t.Fatal("stream never delivered the pre-rotate event")
+	}
+
+	armed.Store(true)
+	select {
+	case <-hookRan:
+	case <-time.After(5 * time.Second):
+		t.Fatal("beforeStreamRead hook never fired")
+	}
+	select {
+	case err := <-hookErr:
+		t.Fatal(err)
+	default:
+	}
+
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				return
+			}
+			if strings.Contains(line, "after-rotate") {
+				t.Fatalf("job tail leaked post-rotation event: %q", line)
+			}
+		case <-deadline:
+			t.Fatal("job tail stayed open after rotation between auth check and read")
+		}
+	}
+}
+
+// TestApprovalStreamRotateBetweenAuthAndReadDoesNotLeak deterministically
+// exercises the check-then-read window between tailApprovals' pre-read auth
+// check and ListApprovals. A rotation + new pending approval landing inside
+// that window must end the stream without emitting the new approval.
+func TestApprovalStreamRotateBetweenAuthAndReadDoesNotLeak(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	gated, err := h.queue.EnqueueGated(ctx, queue.Spec{
+		Runbook: "deploy-app", Kind: "shell", Trigger: "manual", Argv: []string{"/bin/true"},
+	})
+	if err != nil {
+		t.Fatalf("EnqueueGated: %v", err)
+	}
+	_, hash, err := reactive.ApprovalToken(h.env, gated.ID)
+	if err != nil {
+		t.Fatalf("ApprovalToken: %v", err)
+	}
+
+	var armed atomic.Bool
+	var hookOnce sync.Once
+	hookRan := make(chan struct{})
+	hookErr := make(chan error, 1)
+	h.server.beforeStreamRead = func() {
+		if !armed.Load() {
+			return
+		}
+		hookOnce.Do(func() {
+			defer close(hookRan)
+			if _, _, err := RotateToken(ctx, h.store, "agent", 0, false); err != nil {
+				hookErr <- fmt.Errorf("RotateToken: %w", err)
+				return
+			}
+			now := time.Now().UTC()
+			if _, err := h.store.CreateApproval(ctx, store.Approval{
+				JobID: gated.ID, TokenHash: hash, RequestedAt: now, ExpiresAt: now.Add(time.Hour),
+			}); err != nil {
+				hookErr <- fmt.Errorf("CreateApproval: %w", err)
+			}
+		})
+	}
+
+	ts := httptest.NewServer(h.server.Handler())
+	defer ts.Close()
+
+	token := h.mint(t, "agent", "readonly")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/approvals/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET approvals stream: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("approvals stream status = %d, want 200", resp.StatusCode)
+	}
+
+	events := make(chan []wire.ApprovalView, 8)
+	go func() {
+		defer close(events)
+		scan := bufio.NewScanner(resp.Body)
+		for scan.Scan() {
+			line := scan.Text()
+			if !strings.HasPrefix(line, "data: ") {
+				continue
+			}
+			var views []wire.ApprovalView
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &views); err != nil {
+				continue
+			}
+			events <- views
+		}
+	}()
+	waitApprovalsEvent(t, events, 3*time.Second)
+
+	armed.Store(true)
+	select {
+	case <-hookRan:
+	case <-time.After(5 * time.Second):
+		t.Fatal("beforeStreamRead hook never fired")
+	}
+	select {
+	case err := <-hookErr:
+		t.Fatal(err)
+	default:
+	}
+
+	select {
+	case views, ok := <-events:
+		if ok {
+			t.Fatalf("approval stream leaked post-rotation event: %+v", views)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("approval stream stayed open after rotation between auth check and read")
 	}
 }
