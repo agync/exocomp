@@ -14,6 +14,30 @@ which records only bundle-structural history and corrections of fact.
 
 Newest first.
 
+## [0.7.0](https://github.com/agync/exocomp/compare/v0.6.0...v0.7.0) (2026-12-01)
+
+
+### Features
+
+* **ansible:** load fleet/ssh agent and known_hosts ([7913974](https://github.com/agync/exocomp/commit/7913974f61206db101d6c600f523d7e411d05868))
+* **api:** add audit log endpoint and wire view ([de8f6d4](https://github.com/agync/exocomp/commit/de8f6d4a97e2f1b6e5d49bbd66076c8c21f4d472))
+* **cli:** add audit list, export, and retention ([12959bf](https://github.com/agync/exocomp/commit/12959bf73857559847d94138a8245a64e77df627))
+* **cli:** add dual-slot remote approve_token ([2473441](https://github.com/agync/exocomp/commit/2473441172ae4bce6cba2ea018b78c0e2db2b0c2))
+* **serve:** add SSE stream cap flags ([4838e2f](https://github.com/agync/exocomp/commit/4838e2f6bdea5e59f0b87b6148bf01eba12c43a3))
+* **service:** add values-free RecordAudit helper ([933c955](https://github.com/agync/exocomp/commit/933c955acefadc405a1d11821f102d82146481e5))
+* **site:** port calm Concept D landing page ([a38bb0e](https://github.com/agync/exocomp/commit/a38bb0e5f54d7123528ffc0062be1ef3c64a42d4))
+* **site:** self-host fonts and cropped UI plates ([b8dd525](https://github.com/agync/exocomp/commit/b8dd52533eb168d19a6c358b5fd238b20b7b2d1b))
+* **store:** add append-only audit_log table ([01b704a](https://github.com/agync/exocomp/commit/01b704ac0083a4acb892aaedefcfe183c93fbf47))
+* **upgrade:** verify checksum and sigstore bundle ([6e0dfa6](https://github.com/agync/exocomp/commit/6e0dfa61fea32a2130bcfa6217ace2770a591f14))
+* **web:** make SSE stream caps configurable ([a977622](https://github.com/agync/exocomp/commit/a977622d4efd2bafc87ee6f1f3bec6c375b5d952))
+
+
+### Bug Fixes
+
+* **sched:** resolve source standing inventories ([f268f4d](https://github.com/agync/exocomp/commit/f268f4df4fc8dd2d3e1a72562dc3efcb6125a69b))
+* **web:** re-verify stream auth before emitting ([d64b022](https://github.com/agync/exocomp/commit/d64b022b9b85e10e016bb8c3f18e3deea141913f))
+* **web:** record web face on workspace actions ([3098c8c](https://github.com/agync/exocomp/commit/3098c8c4a4db6c007acde24b8684f9e55d434861))
+
 ## [0.6.0](https://github.com/agync/exocomp/compare/v0.5.0...v0.6.0) (2026-11-09)
 
 
