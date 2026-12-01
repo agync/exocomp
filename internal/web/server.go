@@ -210,6 +210,10 @@ type Server struct {
 	// surface shutdown can be reached twice (tests, error paths).
 	streamStop     chan struct{}
 	streamStopOnce sync.Once
+	// beforeStreamRead runs in tests between the pre-read auth check and the
+	// store read in tailJobEvents and tailApprovals so a test can land a
+	// token rotation or revocation inside that window. Nil in production.
+	beforeStreamRead func()
 }
 
 // New returns a Server ready to be mounted.
