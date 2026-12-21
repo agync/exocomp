@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"exocomp.dev/exocomp/internal/deps"
 	"exocomp.dev/exocomp/internal/naming"
-	"exocomp.dev/exocomp/internal/secrets"
+	"exocomp.dev/exocomp/internal/service"
 	"exocomp.dev/exocomp/internal/source"
 	"exocomp.dev/exocomp/internal/store"
 )
@@ -251,10 +250,6 @@ func (s *Server) createGitSource(ctx context.Context, row store.Source) (string,
 	return key.PublicAuthorizedKey, nil
 }
 
-// errGitSync marks a sync that git itself failed, as against a missing source
-// or an unopenable key, so a face can keep git's output out of its answer.
-var errGitSync = errors.New("git")
-
 // errDeployKeyExists refuses a git source whose deploy-key name already holds a
 // sealed secret, an orphan a removed source left behind.
 var errDeployKeyExists = errors.New("deploy key exists")
@@ -458,137 +453,12 @@ func (s *Server) sourceSyncRefusal(w http.ResponseWriter, r *http.Request, name,
 	s.render(w, r, http.StatusUnprocessableEntity, sourceDetail(vm))
 }
 
-func (s *Server) openSealedSecret(ctx context.Context, name string) ([]byte, error) {
-	if s.sealer == nil {
-		if s.dataDir != "" {
-			env, err := secrets.Open(s.dataDir)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = env.Close() }()
-			row, err := s.store.GetSecret(ctx, name)
-			if err != nil {
-				return nil, err
-			}
-			return env.OpenSecret(secrets.SealedSecret{
-				Name:       row.Name,
-				Kind:       row.Kind,
-				Nonce:      row.Nonce,
-				Ciphertext: row.Ciphertext,
-			})
-		}
-		return nil, errors.New("envelope is not available on this surface")
-	}
-	row, err := s.store.GetSecret(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return s.sealer.OpenSecret(secrets.SealedSecret{
-		Name:       row.Name,
-		Kind:       row.Kind,
-		Nonce:      row.Nonce,
-		Ciphertext: row.Ciphertext,
-	})
-}
-
-func forgeKnownHosts(ctx context.Context, st *store.Store, host string) (string, func(), error) {
-	noop := func() {}
-	rows, err := st.ListKnownHosts(ctx)
-	if err != nil {
-		return "", noop, err
-	}
-	var forge []store.KnownHost
-	for _, kh := range rows {
-		if kh.Host == host {
-			forge = append(forge, kh)
-		}
-	}
-	if len(forge) == 0 {
-		return "", noop, nil
-	}
-	f, err := os.CreateTemp("", "exocomp-knownhosts-*")
-	if err != nil {
-		return "", noop, err
-	}
-	cleanup := func() { _ = os.Remove(f.Name()) }
-	if _, err := f.WriteString(store.RenderKnownHosts(forge)); err != nil {
-		_ = f.Close()
-		cleanup()
-		return "", noop, err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return "", noop, err
-	}
-	return f.Name(), cleanup, nil
-}
-
-func zeroBytes(b []byte) {
-	for i := range b {
-		b[i] = 0
-	}
-}
-
 func (s *Server) syncSource(ctx context.Context, name, refOverride string) (source.SyncResult, error) {
-	src, err := s.store.SourceByName(ctx, name)
-	if err != nil {
-		return source.SyncResult{}, err
+	var opener service.SecretOpener
+	if s.sealer != nil {
+		opener = s.sealer
 	}
-	if src.Kind != store.SourceGit {
-		return source.SyncResult{}, fmt.Errorf("%q is a %s source; only git sources sync", name, src.Kind)
-	}
-
-	loc, err := source.Resolve(s.dataDir, src.Kind, src.Name, src.URI, src.Writable)
-	if err != nil {
-		return source.SyncResult{}, fmt.Errorf("source sync: %w", err)
-	}
-
-	ref := src.Ref
-	if refOverride != "" {
-		ref = refOverride
-	}
-	opts := source.SyncOptions{Root: loc.Root, URL: src.URI, Ref: ref, Signed: src.Signed}
-	if src.DeployKeySecret != "" {
-		key, err := s.openSealedSecret(ctx, src.DeployKeySecret)
-		if err != nil {
-			return source.SyncResult{}, fmt.Errorf("source sync: deploy key: %w", err)
-		}
-		defer zeroBytes(key)
-		opts.DeployKeyPEM = key
-	}
-
-	if host := source.ForgeHost(src.URI); host != "" {
-		khFile, cleanup, err := forgeKnownHosts(ctx, s.store, host)
-		if err != nil {
-			return source.SyncResult{}, fmt.Errorf("source sync: known_hosts: %w", err)
-		}
-		defer cleanup()
-		opts.KnownHostsFile = khFile
-	}
-	if src.Signed && src.AllowedSigners != "" {
-		f, err := os.CreateTemp("", "exocomp-signers-*")
-		if err != nil {
-			return source.SyncResult{}, fmt.Errorf("source sync: allowed-signers: %w", err)
-		}
-		defer func() { _ = os.Remove(f.Name()) }()
-		if _, err := f.WriteString(src.AllowedSigners); err != nil {
-			_ = f.Close()
-			return source.SyncResult{}, fmt.Errorf("source sync: allowed-signers: %w", err)
-		}
-		if err := f.Close(); err != nil {
-			return source.SyncResult{}, fmt.Errorf("source sync: allowed-signers: %w", err)
-		}
-		opts.AllowedSignersFile = f.Name()
-	}
-
-	res, err := source.Sync(ctx, opts)
-	if err != nil {
-		return source.SyncResult{}, fmt.Errorf("source sync: %w: %w", errGitSync, err)
-	}
-	if err := s.store.RecordSourceSync(ctx, src.ID, res.Ref, res.SHA); err != nil {
-		return source.SyncResult{}, fmt.Errorf("source sync: record: %w", err)
-	}
-	return res, nil
+	return service.New(s.store, s.dataDir, nil).SyncSource(ctx, opener, name, refOverride)
 }
 
 func (s *Server) handleSourceSync(w http.ResponseWriter, r *http.Request) {
@@ -620,6 +490,9 @@ func (s *Server) handleSourceSync(w http.ResponseWriter, r *http.Request) {
 
 	s.log.Info("web: source synced", "source", name, "ref", res.Ref, "sha", res.SHA, "by", ident.token.Name)
 	flashMsg := fmt.Sprintf("synced %s to %s (%s)", name, res.Ref, shortSHA(res.SHA))
+	if res.Ref == "" {
+		flashMsg = fmt.Sprintf("synced %s to default branch (%s) (%s)", name, res.ResolvedRef, shortSHA(res.SHA))
+	}
 
 	redirectPath := "/sources/" + name
 	if ref := r.Header.Get("Referer"); ref != "" {

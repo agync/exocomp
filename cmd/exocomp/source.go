@@ -310,118 +310,20 @@ func runSourceSync(cmd *cobra.Command, name, refOverride string) error {
 	}
 	defer func() { _ = st.Close() }()
 
-	src, err := st.SourceByName(cmd.Context(), name)
-	if err != nil {
-		return fmt.Errorf("source sync: %w", err)
-	}
-	if src.Kind != store.SourceGit {
-		return fmt.Errorf("source sync: %q is a %s source; only git sources sync (the tree is already present)",
-			name, src.Kind)
-	}
-
 	dir, err := dataDir()
 	if err != nil {
 		return err
 	}
-	loc, err := source.Resolve(dir, src.Kind, src.Name, src.URI, src.Writable)
+	res, err := service.New(st, dir, nil).SyncSource(cmd.Context(), nil, name, refOverride)
 	if err != nil {
-		return fmt.Errorf("source sync: %w", err)
+		return err
 	}
-
-	ref := src.Ref
-	if refOverride != "" {
-		ref = refOverride
-	}
-
-	opts := source.SyncOptions{Root: loc.Root, URL: src.URI, Ref: ref, Signed: src.Signed}
-	if src.DeployKeySecret != "" {
-		key, err := openSealed(cmd.Context(), st, dir, src.DeployKeySecret)
-		if err != nil {
-			return fmt.Errorf("source sync: deploy key: %w", err)
-		}
-		defer zero(key)
-		opts.DeployKeyPEM = key
-	}
-
-	// Pin the forge's host key from the recorded known_hosts store (Decision 0010):
-	// without it the ssh transport trusts whatever key the forge presents on
-	// first contact. When the forge host has a recorded key, verify
-	// against it strictly; a mismatch fails the sync rather than trusting a new
-	// key. A forge not yet recorded stays trust-on-first-use — record it (host
-	// onboard / ssh-keyscan into the store) to get the pin.
-	if host := source.ForgeHost(src.URI); host != "" {
-		khFile, cleanup, err := forgeKnownHosts(cmd.Context(), st, host)
-		if err != nil {
-			return fmt.Errorf("source sync: known_hosts: %w", err)
-		}
-		defer cleanup()
-		opts.KnownHostsFile = khFile
-	}
-	if src.Signed && src.AllowedSigners != "" {
-		// Materialize exocomp's own allowed-signers outside the checkout (git
-		// clean -fdx wipes the tree) so verify-tag/commit trusts these keys, not
-		// whatever the host's git config happens to name.
-		f, err := os.CreateTemp("", "exocomp-signers-*")
-		if err != nil {
-			return fmt.Errorf("source sync: allowed-signers: %w", err)
-		}
-		defer func() { _ = os.Remove(f.Name()) }()
-		if _, err := f.WriteString(src.AllowedSigners); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("source sync: allowed-signers: %w", err)
-		}
-		if err := f.Close(); err != nil {
-			return fmt.Errorf("source sync: allowed-signers: %w", err)
-		}
-		opts.AllowedSignersFile = f.Name()
-	}
-
-	res, err := source.Sync(cmd.Context(), opts)
-	if err != nil {
-		return fmt.Errorf("source sync: %w", err)
-	}
-	if err := st.RecordSourceSync(cmd.Context(), src.ID, res.Ref, res.SHA); err != nil {
-		return fmt.Errorf("source sync: record: %w", err)
+	if res.Ref == "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "synced %q to default branch (%s) (%s)\n", name, res.ResolvedRef, short(res.SHA))
+		return nil
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "synced %q to %s (%s)\n", name, res.Ref, short(res.SHA))
 	return nil
-}
-
-// forgeKnownHosts materializes the recorded host keys for one forge host into a
-// temporary known_hosts file for the sync's ssh transport, returning the path
-// and a cleanup. When the host has no recorded key it returns an empty path and
-// a no-op cleanup: the sync stays trust-on-first-use rather than failing to
-// clone a forge the operator has not yet recorded.
-func forgeKnownHosts(ctx context.Context, st *store.Store, host string) (string, func(), error) {
-	noop := func() {}
-	rows, err := st.ListKnownHosts(ctx)
-	if err != nil {
-		return "", noop, err
-	}
-	var forge []store.KnownHost
-	for _, kh := range rows {
-		if kh.Host == host {
-			forge = append(forge, kh)
-		}
-	}
-	if len(forge) == 0 {
-		return "", noop, nil
-	}
-	f, err := os.CreateTemp("", "exocomp-knownhosts-*")
-	if err != nil {
-		return "", noop, err
-	}
-	cleanup := func() { _ = os.Remove(f.Name()) }
-	if _, err := f.WriteString(store.RenderKnownHosts(forge)); err != nil {
-		_ = f.Close()
-		cleanup()
-		return "", noop, err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return "", noop, err
-	}
-	return f.Name(), cleanup, nil
 }
 
 func newSourceRmCmd() *cobra.Command {
@@ -927,25 +829,6 @@ func parseBinds(binds []string) (map[string]string, error) {
 		out[name] = secret
 	}
 	return out, nil
-}
-
-// openSealed opens a sealed secret's plaintext from the envelope.
-func openSealed(ctx context.Context, st *store.Store, dataDir, name string) ([]byte, error) {
-	env, err := secrets.Open(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = env.Close() }()
-	row, err := st.GetSecret(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return env.OpenSecret(secrets.SealedSecret{
-		Name:       row.Name,
-		Kind:       row.Kind,
-		Nonce:      row.Nonce,
-		Ciphertext: row.Ciphertext,
-	})
 }
 
 func short(sha string) string {
