@@ -42,11 +42,11 @@ rather than a quiet downgrade.
 
 | Renderer | Used when | Notes |
 |---|---|---|
-| `podman` run of `ghcr.io/abn/okf-wiki:latest` | podman is installed | The reference render. Override the tag with `OKF_WIKI_IMAGE`. |
+| `podman` run of `ghcr.io/agync/okf-wiki:latest` | podman is installed | The reference render, run with `--pull=newer` so it picks up newer builds. Override the tag with `OKF_WIKI_IMAGE`. |
 | A standalone `okf-wiki` binary | no podman, which is what a CI build image is | Found via `OKF_WIKI_BIN`, then `site/.toolchain/bin/okf-wiki`, then `okf-wiki` on `PATH`. |
 
 `site/toolchain.sh` produces the second renderer for a host that has neither podman nor a
-published binary: `go install` for `github.com/abn/okf-wiki/cmd/okf-wiki` into
+published binary: `go install` for `github.com/agync/okf-wiki/cmd/okf-wiki` into
 `site/.toolchain/bin/`, then the same pinned mermaid bundle the image bakes, built with npm
 and esbuild from that module's source. It needs Go 1.25 or newer and Node with npm, and it
 writes only to `site/.toolchain/`, which is untracked. `build.sh` runs it on its own when
@@ -68,7 +68,7 @@ is enough to read the pages.
 | `OKF_WIKI_IMAGE` | Renderer image tag for the podman path |
 | `OKF_WIKI_BIN` | Path to a renderer binary; wins over everything else |
 | `OKF_WIKI_VENDOR` | Directory holding `mermaid-bundle.min.mjs`; defaults to the toolchain's copy |
-| `OKF_WIKI_REF` | Source tag or commit `toolchain.sh` builds from |
+| `OKF_WIKI_REF` | Source tag or commit `toolchain.sh` builds from (defaults to `latest`) |
 
 ## Publishing to Cloudflare
 

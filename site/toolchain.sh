@@ -4,12 +4,12 @@
 # source, plus the pinned mermaid runtime the renderer needs because the docs
 # bundle has diagrams. build.sh picks the directory up on its own.
 #
-# OKF_WIKI_REF pins the source (a tag or commit); the default tracks the
-# module's default branch.
+# OKF_WIKI_REF pins the source (a tag or commit); the default installs the
+# latest tagged release.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODULE="github.com/abn/okf-wiki"
+MODULE="github.com/agync/okf-wiki"
 REF="${OKF_WIKI_REF:-latest}"
 OUT="$SCRIPT_DIR/.toolchain"
 

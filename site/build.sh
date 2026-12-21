@@ -4,11 +4,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Two renderers, same output: the pinned image under podman (the reference
-# render, used wherever podman is installed) or a standalone okf-wiki binary,
-# which is what a CI build image with no container runtime can run. The binary
-# comes from OKF_WIKI_BIN, from site/.toolchain (toolchain.sh), or from PATH.
-IMAGE="${OKF_WIKI_IMAGE:-ghcr.io/abn/okf-wiki:latest}"
+# Two renderers, same output: the container image under podman (the reference
+# render, used wherever podman is installed; pulled with --pull=newer so it
+# stays current) or a standalone okf-wiki binary, which is what a CI build
+# image with no container runtime can run. The binary comes from OKF_WIKI_BIN,
+# from site/.toolchain (toolchain.sh), or from PATH.
+IMAGE="${OKF_WIKI_IMAGE:-ghcr.io/agync/okf-wiki:latest}"
 TOOLCHAIN="$SCRIPT_DIR/.toolchain"
 BRAND="exocomp"
 BRAND_SUB="docs"
@@ -56,7 +57,7 @@ else
     echo "error: no renderer: install podman, run site/toolchain.sh, or set OKF_WIKI_BIN" >&2
     exit 1
   }
-  podman run --rm --user 0:0 \
+  podman run --rm --pull=newer --user 0:0 \
     -v "$REPO_ROOT/docs:/content:ro,Z" \
     -v "$SCRIPT_DIR/theme:/theme:ro,Z" \
     -v "$SCRIPT_DIR/dist:/out:Z" \
