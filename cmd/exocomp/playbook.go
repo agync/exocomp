@@ -537,6 +537,14 @@ func runPlaybookInline(ctx context.Context, st *store.Store, dir string, spec qu
 	if err != nil {
 		return store.Job{}, err
 	}
+
+	release, err := syncSourceBeforeRun(ctx, st, env, dir, spec.Source, func(msg string) {
+		_, _ = fmt.Fprintln(warn, msg)
+	})
+	if err != nil {
+		return store.Job{}, err
+	}
+	defer release()
 	runSecrets, secretPlain, err := resolveRunSecrets(ctx, st, env, spec.RunSecretBinding, spec.Inventory)
 	if err != nil {
 		return store.Job{}, err

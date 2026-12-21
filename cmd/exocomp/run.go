@@ -196,7 +196,15 @@ func runWithHooks(ctx context.Context, out, warn io.Writer, rs runSpec) (err err
 		return fmt.Errorf("run: %w", err)
 	}
 
+	release, err := syncSourceBeforeRun(ctx, st, nil, dir, src.Name, func(msg string) {
+		_, _ = fmt.Fprintln(warn, msg)
+	})
+	if err != nil {
+		return fmt.Errorf("run: %w", err)
+	}
+
 	hk, err := hooks.Resolve(loc.Root, hooksOverridePath(dir, src.Name))
+	release()
 	if err != nil {
 		return err
 	}
