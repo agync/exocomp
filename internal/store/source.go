@@ -55,7 +55,10 @@ type Source struct {
 	// 0024). It is a name only: the sealed values it maps are resolved from the
 	// envelope at execution time. Empty is the default posture: no injection.
 	DefaultRunSecrets string
-	CreatedAt         time.Time
+	// AutoSync controls whether a git source syncs before each run. Always false
+	// for path sources.
+	AutoSync  bool
+	CreatedAt time.Time
 }
 
 // Inventory is what an ansible run targets. For a dynamic inventory EnvBinding
@@ -82,20 +85,23 @@ type RunSecret struct {
 }
 
 const sourceColumns = `id, name, kind, uri, ref, deploy_key_secret,
-	last_sync_sha, signed, allowed_signers, writable, enabled, extra_egress_ports, default_run_secrets, created_at`
+	last_sync_sha, signed, allowed_signers, writable, enabled, extra_egress_ports, default_run_secrets, auto_sync, created_at`
 
 // CreateSource inserts a source. A repeated name returns ErrDuplicate.
 func (s *Store) CreateSource(ctx context.Context, src Source) (Source, error) {
 	if src.CreatedAt.IsZero() {
 		src.CreatedAt = time.Now().UTC()
 	}
+	if src.Kind != SourceGit {
+		src.AutoSync = false
+	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO source (name, kind, uri, ref, deploy_key_secret,
-		                    last_sync_sha, signed, allowed_signers, writable, enabled, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                    last_sync_sha, signed, allowed_signers, writable, enabled, auto_sync, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		src.Name, src.Kind, src.URI, src.Ref, src.DeployKeySecret,
 		src.LastSyncSHA, boolInt(src.Signed), src.AllowedSigners, boolInt(src.Writable),
-		boolInt(src.Enabled), src.CreatedAt.UnixMilli())
+		boolInt(src.Enabled), boolInt(src.AutoSync), src.CreatedAt.UnixMilli())
 	if err != nil {
 		return Source{}, wrap("create source", err)
 	}
@@ -222,6 +228,28 @@ func (s *Store) SetSourceRunSecrets(ctx context.Context, id int64, binding strin
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Source{}, ErrNotFound
+	}
+	return s.GetSource(ctx, id)
+}
+
+// SetSourceAutoSync flips pre-run auto-sync for a git source. Path sources are
+// refused with ErrValidation because they reference local trees directly.
+func (s *Store) SetSourceAutoSync(ctx context.Context, id int64, enabled bool) (Source, error) {
+	src, err := s.GetSource(ctx, id)
+	if err != nil {
+		return Source{}, err
+	}
+	if src.Kind != SourceGit {
+		return Source{}, fmt.Errorf("%w: store: %q is a %s source; only git sources support auto-sync",
+			ErrValidation, src.Name, src.Kind)
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE source SET auto_sync = ? WHERE id = ?`, boolInt(enabled), id)
+	if err != nil {
+		return Source{}, wrap("set source auto sync", err)
+	}
+	if err := affectedOne(res, "set source auto sync", id); err != nil {
+		return Source{}, err
 	}
 	return s.GetSource(ctx, id)
 }
@@ -419,19 +447,20 @@ func (s *Store) DeleteRunSecretBinding(ctx context.Context, binding string) erro
 
 func scanSource(row rowScanner) (Source, error) {
 	var (
-		src                       Source
-		signed, writable, enabled int64
-		egress                    string
-		createdAt                 int64
+		src                                 Source
+		signed, writable, enabled, autoSync int64
+		egress                              string
+		createdAt                           int64
 	)
 	if err := row.Scan(&src.ID, &src.Name, &src.Kind, &src.URI, &src.Ref,
 		&src.DeployKeySecret, &src.LastSyncSHA, &signed, &src.AllowedSigners,
-		&writable, &enabled, &egress, &src.DefaultRunSecrets, &createdAt); err != nil {
+		&writable, &enabled, &egress, &src.DefaultRunSecrets, &autoSync, &createdAt); err != nil {
 		return Source{}, err
 	}
 	src.Signed = signed != 0
 	src.Writable = writable != 0
 	src.Enabled = enabled != 0
+	src.AutoSync = autoSync != 0
 	if egress != "" {
 		if err := json.Unmarshal([]byte(egress), &src.ExtraEgressPorts); err != nil {
 			return Source{}, fmt.Errorf("store: source %d egress ports: %w", src.ID, err)

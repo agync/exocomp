@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1448,5 +1449,66 @@ func TestMigration0045UpgradesFrom044(t *testing.T) {
 	rule, err := s.CreateRule(ctx, NewRule{Name: "r2", CELExpr: "true", ActionKind: ActionNotify, CreatedBy: "local CLI operator"})
 	if err != nil || rule.CreatedBy != "local CLI operator" {
 		t.Fatalf("new rule = %+v (%v), want its creator kept", rule, err)
+	}
+}
+
+// TestMigration0047UpgradesFrom046 pins a database at user_version 46 (no
+// auto_sync column on source), seeds one git source and one path source, then
+// opens it with the current binary: git inherits auto_sync=true, path is
+// normalized to false, and SetSourceAutoSync toggles git while refusing path.
+func TestMigration0047UpgradesFrom046(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "exocomp.db")
+	pinAtMigrations(t, path, 46)
+
+	raw, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `
+		INSERT INTO source (name, kind, uri, ref, created_at) VALUES ('infra', 'git', 'git@forge:o/r.git', 'main', 1);
+		INSERT INTO source (name, kind, uri, ref, created_at) VALUES ('local', 'path', '/srv/local', '', 1);`); err != nil {
+		t.Fatalf("seed sources: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close raw db: %v", err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("open at 0046 for upgrade: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	version, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatalf("schema version: %v", err)
+	}
+	if version < 47 {
+		t.Fatalf("schema version = %d after open, want >= 47 (0047 applied)", version)
+	}
+
+	gitSrc, err := s.SourceByName(ctx, "infra")
+	if err != nil {
+		t.Fatalf("read seeded git source: %v", err)
+	}
+	if !gitSrc.AutoSync {
+		t.Fatalf("seeded git source AutoSync = false, want true")
+	}
+	pathSrc, err := s.SourceByName(ctx, "local")
+	if err != nil {
+		t.Fatalf("read seeded path source: %v", err)
+	}
+	if pathSrc.AutoSync {
+		t.Fatalf("seeded path source AutoSync = true, want false")
+	}
+
+	updated, err := s.SetSourceAutoSync(ctx, gitSrc.ID, false)
+	if err != nil || updated.AutoSync {
+		t.Fatalf("SetSourceAutoSync(git, false) = %+v, %v", updated, err)
+	}
+	if _, err := s.SetSourceAutoSync(ctx, pathSrc.ID, true); !errors.Is(err, ErrValidation) {
+		t.Fatalf("SetSourceAutoSync(path, true) err = %v, want ErrValidation", err)
 	}
 }
