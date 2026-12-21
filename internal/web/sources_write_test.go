@@ -643,3 +643,58 @@ func TestSourceSyncGitSuccess(t *testing.T) {
 		t.Errorf("source LastSyncSHA = %q, want %q", src.LastSyncSHA, wantSHA)
 	}
 }
+
+func TestSourceAutoSyncWebToggleAndDefaults(t *testing.T) {
+	h := newHarness(t)
+	ts := httptest.NewServer(h.server.Handler())
+	defer ts.Close()
+	op := h.mint(t, "laptop", "operator")
+	ro := h.mint(t, "viewer", "readonly")
+	opClient := login(t, ts.URL, op)
+	roClient := login(t, ts.URL, ro)
+	ctx := context.Background()
+
+	// Add git source with auto_sync sentinel present and checkbox unchecked, empty ref.
+	resp := postForm(t, opClient, ts.URL+"/sources/add",
+		url.Values{
+			"name": {"manual-git"}, "location": {"git@example.com:manual.git"},
+			"auto_sync_present": {"1"}, "confirm_token": {op},
+		}, nil)
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "default branch") {
+		t.Fatalf("add git = %d: %s", resp.StatusCode, body)
+	}
+	src, err := h.store.SourceByName(ctx, "manual-git")
+	if err != nil || src.Ref != "" || src.AutoSync {
+		t.Fatalf("manual-git = %+v (%v), want ref=\"\" auto_sync=false", src, err)
+	}
+
+	// Readonly cannot flip auto-sync.
+	resp = postForm(t, roClient, ts.URL+"/sources/manual-git/auto-sync", url.Values{"auto_sync": {"on"}}, nil)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("readonly auto-sync = %d, want 403", resp.StatusCode)
+	}
+
+	// Operator flips auto-sync on.
+	resp = postForm(t, opClient, ts.URL+"/sources/manual-git/auto-sync", url.Values{"auto_sync": {"on"}}, nil)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("enable auto-sync = %d, want 303", resp.StatusCode)
+	}
+	if got, _ := h.store.SourceByName(ctx, "manual-git"); !got.AutoSync {
+		t.Fatalf("expected auto_sync=true after toggle on")
+	}
+
+	// Path source refuses auto-sync with 422.
+	if _, err := h.store.CreateSource(ctx, store.Source{
+		Name: "local", Kind: store.SourcePath, URI: t.TempDir(), Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp = postForm(t, opClient, ts.URL+"/sources/local/auto-sync", url.Values{"auto_sync": {"on"}}, nil)
+	body = readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("path auto-sync = %d, want 422: %s", resp.StatusCode, body)
+	}
+}

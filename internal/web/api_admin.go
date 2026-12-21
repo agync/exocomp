@@ -48,6 +48,7 @@ func (s *Server) registerAdminAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/sources/{name}/sync", write("manage sources", s.apiSourceSync))
 	mux.HandleFunc("PUT /api/v1/sources/{name}/egress", write("manage sources", s.apiSourceEgress))
 	mux.HandleFunc("PUT /api/v1/sources/{name}/run-secrets", write("manage sources", s.apiSourceRunSecrets))
+	mux.HandleFunc("PUT /api/v1/sources/{name}/auto-sync", write("manage sources", s.apiSourceAutoSync))
 	mux.HandleFunc("POST /api/v1/secrets", write("manage secrets", s.apiSecretAdd))
 	mux.HandleFunc("PUT /api/v1/secrets/{name...}", write("manage secrets", s.apiSecretReplace))
 	mux.HandleFunc("DELETE /api/v1/secrets/{name...}", write("manage secrets", s.apiSecretRm))
@@ -121,6 +122,7 @@ type sourceAddRequest struct {
 	Writable       bool   `json:"writable"`
 	Signed         bool   `json:"signed"`
 	AllowedSigners string `json:"allowed_signers"`
+	AutoSync       *bool  `json:"auto_sync,omitempty"`
 }
 
 type sourceAddedView struct {
@@ -152,6 +154,9 @@ func (s *Server) apiSourceAdd(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.Path != "" && req.Ref != "":
 		s.badRequest(w, "ref applies to a git source")
+		return
+	case req.Path != "" && req.AutoSync != nil && *req.AutoSync:
+		s.badRequest(w, "auto_sync applies to a git source")
 		return
 	case req.URL != "" && req.Writable:
 		s.badRequest(w, "writable applies to a path source")
@@ -192,9 +197,9 @@ func (s *Server) apiSourceAdd(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSealer(w) {
 		return
 	}
-	row.URI, row.Ref = req.URL, req.Ref
-	if row.Ref == "" {
-		row.Ref = "main"
+	row.URI, row.Ref, row.AutoSync = req.URL, req.Ref, true
+	if req.AutoSync != nil {
+		row.AutoSync = *req.AutoSync
 	}
 	publicKey, err := s.createGitSource(r.Context(), row)
 	if errors.Is(err, errDeployKeyExists) {
@@ -211,7 +216,7 @@ func (s *Server) apiSourceAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.recordAPIAudit(r, "create", "source", created.Name, map[string]any{
-		"kind": created.Kind, "ref": created.Ref, "signed": created.Signed,
+		"kind": created.Kind, "ref": created.Ref, "signed": created.Signed, "auto_sync": created.AutoSync,
 	}); err != nil {
 		s.apiFail(w, err)
 		return
@@ -297,7 +302,7 @@ func (s *Server) apiSourceSync(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
-	s.log.Info("api: source synced", "source", name, "ref", res.Ref, "sha", res.SHA, "by", actorFromRequest(r).Name)
+	s.log.Info("api: source synced", "source", name, "ref", res.Ref, "resolved_ref", res.ResolvedRef, "sha", res.SHA, "by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSourceSynced, sourceSyncedView{Name: name, Ref: res.Ref, SHA: res.SHA})
 }
 
@@ -365,6 +370,36 @@ func (s *Server) apiSourceRunSecrets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("api: source run-secrets", "source", src.Name, "binding", updated.DefaultRunSecrets,
+		"by", actorFromRequest(r).Name)
+	s.apiSuccess(w, kindSource, sourceView(updated))
+}
+
+// apiSourceAutoSync enables or disables pre-run auto-sync on a git source.
+// Body: {auto_sync}.
+func (s *Server) apiSourceAutoSync(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AutoSync bool `json:"auto_sync"`
+	}
+	if !s.decodeBody(w, r, &req) {
+		return
+	}
+	src, err := s.store.SourceByName(r.Context(), r.PathValue("name"))
+	if err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	updated, err := s.store.SetSourceAutoSync(r.Context(), src.ID, req.AutoSync)
+	if err != nil {
+		s.adminFail(w, err)
+		return
+	}
+	if err := s.recordAPIAudit(r, "set_auto_sync", "source", src.Name, map[string]any{
+		"auto_sync": updated.AutoSync,
+	}); err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	s.log.Info("api: source auto-sync", "source", src.Name, "auto_sync", updated.AutoSync,
 		"by", actorFromRequest(r).Name)
 	s.apiSuccess(w, kindSource, sourceView(updated))
 }

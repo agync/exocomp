@@ -55,8 +55,9 @@ func runRemoteSourceAdd(cmd *cobra.Command, rc *client.Client, name string, spec
 		Signed: spec.signed, AllowedSigners: spec.allowedSigners,
 	}
 	if spec.url != "" {
-		// --ref defaults to main for every kind; only a git source pins one.
 		req.Ref = spec.ref
+		autoSync := spec.autoSync
+		req.AutoSync = &autoSync
 	}
 	res, err := rc.AddSource(cmd.Context(), req)
 	if err != nil {
@@ -73,7 +74,13 @@ func runRemoteSourceAdd(cmd *cobra.Command, rc *client.Client, name string, spec
 			_, _ = fmt.Fprintf(out, "registered %s path source %q at %s\n", access, src.Name, src.URI)
 			return
 		}
-		_, _ = fmt.Fprintf(out, "registered git source %q (%s, ref %s)\n", src.Name, src.URI, src.Ref)
+		refLabel := src.Ref
+		if refLabel == "" {
+			refLabel = "default branch"
+		} else {
+			refLabel = "ref " + refLabel
+		}
+		_, _ = fmt.Fprintf(out, "registered git source %q (%s, %s)\n", src.Name, src.URI, refLabel)
 		_, _ = fmt.Fprintln(out, "add this deploy key to the forge as a read-only key:")
 		_, _ = fmt.Fprintln(out, res.PublicKey)
 	})
@@ -85,6 +92,10 @@ func runRemoteSourceSync(cmd *cobra.Command, rc *client.Client, name, ref string
 		return remoteAdminFail(cmd, "source sync", err)
 	}
 	return remoteAdminOut(cmd, client.KindSourceSynced, res, func() {
+		if res.Ref == "" {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "synced %q to default branch (%s)\n", res.Name, short(res.SHA))
+			return
+		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "synced %q to %s (%s)\n", res.Name, res.Ref, short(res.SHA))
 	})
 }
@@ -117,6 +128,14 @@ func runRemoteSourceRunSecrets(cmd *cobra.Command, rc *client.Client, name, bind
 		return remoteAdminFail(cmd, "source run-secrets", err)
 	}
 	return remoteAdminOut(cmd, client.KindSource, src, func() { printSourceRunSecrets(cmd, src.Name, src.DefaultRunSecrets) })
+}
+
+func runRemoteSourceAutoSync(cmd *cobra.Command, rc *client.Client, name string, on bool) error {
+	src, err := rc.SetSourceAutoSync(cmd.Context(), name, on)
+	if err != nil {
+		return remoteAdminFail(cmd, "source auto-sync", err)
+	}
+	return remoteAdminOut(cmd, client.KindSource, src, func() { printSourceAutoSync(cmd, src.Name, src.AutoSync) })
 }
 
 // --- secrets ---------------------------------------------------------------

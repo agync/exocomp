@@ -998,3 +998,31 @@ func TestPhoneDrawerTabTouchFloorAndBodyClearance(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceDetailAutoSyncAndDefaultBranch(t *testing.T) {
+	h := newHarness(t)
+	ts := httptest.NewServer(h.server.Handler())
+	defer ts.Close()
+	op := h.mint(t, "laptop", "operator")
+	client := login(t, ts.URL, op)
+
+	if _, err := h.store.CreateSource(context.Background(), store.Source{
+		Name: "def-git", Kind: store.SourceGit, URI: "git@host:def.git", Ref: "", AutoSync: true, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, page := getBody(t, client, ts.URL+"/sources/def-git")
+	if code != http.StatusOK {
+		t.Fatalf("/sources/def-git = %d", code)
+	}
+	for _, want := range []string{
+		"default branch",
+		"Auto-sync",
+		"Disable auto-sync",
+		"exocomp source auto-sync def-git off",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("source detail missing %q", want)
+		}
+	}
+}

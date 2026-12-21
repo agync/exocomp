@@ -1317,6 +1317,9 @@ func rerunOf(events []store.JobEvent) int64 {
 // sync (S1) — an approximation, never the run's own pinned commit.
 func refLabel(src store.Source) string {
 	ref, sha := src.Ref, shortSHA(src.LastSyncSHA)
+	if ref == "" && src.Kind == store.SourceGit {
+		ref = "default"
+	}
 	switch {
 	case ref != "" && sha != "":
 		return ref + " @ " + sha

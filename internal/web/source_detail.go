@@ -111,6 +111,9 @@ type sourceDetailVM struct {
 	// RunSecretsRefusal is the run-secrets verb's refusal copy shown on the
 	// detail page when the binding has no pairs. Empty at rest.
 	RunSecretsRefusal string
+	// AutoSyncRefusal is the auto-sync toggle's refusal copy shown on the detail
+	// page when refused (e.g. a path source). Empty at rest.
+	AutoSyncRefusal string
 }
 
 // sourceRunForm is one launcher tab's refusal state: the typed values an
@@ -312,10 +315,14 @@ func (vm sourceDetailVM) PlaybooksNote() string {
 // has one) the run resolves against, and that it queues rather than executes
 // directly. `@ {ref}` is omitted for a ref-less source.
 func (vm sourceDetailVM) LaunchMeta() string {
-	if vm.Source.Ref == "" {
+	switch {
+	case vm.Source.Ref != "":
+		return vm.Source.Name + " @ " + vm.Source.Ref + " · queues through the one queue"
+	case vm.Source.Kind == store.SourceGit:
+		return vm.Source.Name + " @ default · queues through the one queue"
+	default:
 		return vm.Source.Name + " · queues through the one queue"
 	}
-	return vm.Source.Name + " @ " + vm.Source.Ref + " · queues through the one queue"
 }
 
 // EgressPrefill is the Egress field's value (SPEC §5.2): the source's current
@@ -370,6 +377,16 @@ func (vm sourceDetailVM) RunSecretsCliEcho() string {
 	return line + " <binding>"
 }
 
+// AutoSyncCliEcho is the auto-sync card's one-line contract: the exact host
+// command that flips pre-run auto-sync to the same state.
+func (vm sourceDetailVM) AutoSyncCliEcho() string {
+	next := "on"
+	if vm.Source.AutoSync {
+		next = "off"
+	}
+	return "same as exocomp source auto-sync " + vm.Source.Name + " " + next
+}
+
 // EgressCliEcho is the egress card's one-line contract (the page echoes CLI
 // commands): the exact host command that records the same default. Ports join
 // bare (the CLI's space-separated argument form), and an undeclared default
@@ -389,6 +406,8 @@ func (vm sourceDetailVM) PlaybooksMeta() string {
 	line := itoa(int64(len(vm.Playbooks))) + " playbooks found"
 	if vm.Source.Ref != "" {
 		line += " at " + vm.Source.Ref
+	} else if vm.Source.Kind == store.SourceGit {
+		line += " at default branch"
 	}
 	if vm.LastRunID != 0 {
 		line += " · last run job #" + itoa64(vm.LastRunID) + " · " + vm.LastRunState
@@ -461,7 +480,7 @@ func (s *Server) sourceDetailVMFor(w http.ResponseWriter, r *http.Request, name 
 		Source: sourceRow{
 			Name: src.Name, Kind: src.Kind, URI: src.URI, Ref: src.Ref,
 			SyncSHA: src.LastSyncSHA, Signed: src.Signed,
-			Signers: src.AllowedSigners != "", Enabled: src.Enabled,
+			Signers: src.AllowedSigners != "", Enabled: src.Enabled, AutoSync: src.AutoSync,
 		},
 		Writable: src.Writable,
 		Tab:      "playbook",

@@ -37,7 +37,7 @@ func newSourceCmd() *cobra.Command {
 		Use:   "source",
 		Short: "Register and sync the git repos and paths runs execute from (Decision 0010)",
 	}
-	cmd.AddCommand(newSourceAddCmd(), newSourceListCmd(), newSourceSyncCmd(), newSourceRmCmd(), newSourceEgressCmd(), newSourceRunSecretsCmd())
+	cmd.AddCommand(newSourceAddCmd(), newSourceListCmd(), newSourceSyncCmd(), newSourceAutoSyncCmd(), newSourceRmCmd(), newSourceEgressCmd(), newSourceRunSecretsCmd())
 	return cmd
 }
 
@@ -48,6 +48,7 @@ func newSourceAddCmd() *cobra.Command {
 		path        string
 		writable    bool
 		signed      bool
+		autoSync    bool
 		signersFile string
 		signers     []string
 	)
@@ -63,6 +64,9 @@ func newSourceAddCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if (url == "") == (path == "") {
 				return errors.New("source add: give exactly one of --url or --path")
+			}
+			if path != "" && cmd.Flags().Changed("auto-sync") && autoSync {
+				return errors.New("source add: --auto-sync applies to a git source")
 			}
 			allowed, err := resolveAllowedSigners(signersFile, signers)
 			if err != nil {
@@ -80,12 +84,13 @@ func newSourceAddCmd() *cobra.Command {
 					"exocomp verifies a signed ref against its own signers, never the host git config")
 			}
 			return runSourceAdd(cmd, args[0], sourceAddSpec{
-				url: url, ref: ref, path: path, writable: writable, signed: signed, allowedSigners: allowed,
+				url: url, ref: ref, path: path, writable: writable, signed: signed, autoSync: autoSync, allowedSigners: allowed,
 			})
 		},
 	}
 	add.Flags().StringVar(&url, "url", "", "git clone URL for a git source")
-	add.Flags().StringVar(&ref, "ref", "main", "ref/tag a git source pins to")
+	add.Flags().StringVar(&ref, "ref", "", "ref/tag/commit a git source pins to (empty tracks the remote default branch)")
+	add.Flags().BoolVar(&autoSync, "auto-sync", true, "sync a git source before each run (default: true)")
 	add.Flags().StringVar(&path, "path", "",
 		"tree path for a path source: absolute, or relative to the data volume")
 	add.Flags().BoolVar(&writable, "writable", false,
@@ -124,6 +129,7 @@ type sourceAddSpec struct {
 	url, ref, path string
 	writable       bool
 	signed         bool
+	autoSync       bool
 	allowedSigners string
 }
 
@@ -190,6 +196,7 @@ func runSourceAdd(cmd *cobra.Command, name string, spec sourceAddSpec) error {
 	// here is rolled back on a best-effort basis.
 	row.Kind = store.SourceGit
 	row.URI = spec.url
+	row.AutoSync = spec.autoSync
 	row.DeployKeySecret = secretName
 	if _, err := st.CreateSource(cmd.Context(), row); err != nil {
 		return fmt.Errorf("source add: %w", err)
@@ -215,7 +222,13 @@ func runSourceAdd(cmd *cobra.Command, name string, spec sourceAddSpec) error {
 		return fmt.Errorf("source add: store deploy key: %w", err)
 	}
 
-	_, _ = fmt.Fprintf(out, "registered git source %q (%s, ref %s)\n", name, spec.url, spec.ref)
+	refLabel := spec.ref
+	if refLabel == "" {
+		refLabel = "default branch"
+	} else {
+		refLabel = "ref " + refLabel
+	}
+	_, _ = fmt.Fprintf(out, "registered git source %q (%s, %s)\n", name, spec.url, refLabel)
 	_, _ = fmt.Fprintln(out, "add this deploy key to the forge as a read-only key:")
 	_, _ = fmt.Fprintln(out, key.PublicAuthorizedKey)
 	return nil
@@ -259,8 +272,11 @@ func newSourceListCmd() *cobra.Command {
 			for _, s := range rows {
 				loc := s.URI
 				pin := s.Ref
+				if s.Kind == store.SourceGit && pin == "" {
+					pin = "default"
+				}
 				if s.LastSyncSHA != "" {
-					pin = fmt.Sprintf("%s@%s", s.Ref, short(s.LastSyncSHA))
+					pin = fmt.Sprintf("%s@%s", pin, short(s.LastSyncSHA))
 				}
 				flags := ""
 				if s.Kind == store.SourcePath {
@@ -269,6 +285,9 @@ func newSourceListCmd() *cobra.Command {
 					} else {
 						flags += " ro"
 					}
+				}
+				if s.Kind == store.SourceGit && !s.AutoSync {
+					flags += " no-auto-sync"
 				}
 				if s.Signed {
 					flags += " signed"
@@ -296,6 +315,53 @@ func newSourceSyncCmd() *cobra.Command {
 	}
 	sync.Flags().StringVar(&ref, "ref", "", "override the pinned ref for this sync (advances the pin)")
 	return sync
+}
+
+func newSourceAutoSyncCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "auto-sync <name> <on|off>",
+		Short: "Toggle pre-run auto-sync for a git source",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			on, err := parseOnOff(args[1])
+			if err != nil {
+				return fmt.Errorf("source auto-sync: %w", err)
+			}
+			return runSourceAutoSync(cmd, args[0], on)
+		},
+	}
+}
+
+func runSourceAutoSync(cmd *cobra.Command, name string, on bool) error {
+	if rc, ok, err := remoteClient(cmd); err != nil {
+		return err
+	} else if ok {
+		return runRemoteSourceAutoSync(cmd, rc, name, on)
+	}
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+
+	src, err := st.SourceByName(cmd.Context(), name)
+	if err != nil {
+		return fmt.Errorf("source auto-sync: %w", err)
+	}
+	updated, err := st.SetSourceAutoSync(cmd.Context(), src.ID, on)
+	if err != nil {
+		return fmt.Errorf("source auto-sync: %w", err)
+	}
+	printSourceAutoSync(cmd, updated.Name, updated.AutoSync)
+	return nil
+}
+
+func printSourceAutoSync(cmd *cobra.Command, name string, on bool) {
+	posture := "off"
+	if on {
+		posture = "on"
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "source %s auto-sync: %s\n", name, posture)
 }
 
 func runSourceSync(cmd *cobra.Command, name, refOverride string) error {

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"exocomp.dev/exocomp/internal/client"
+	"exocomp.dev/exocomp/internal/store"
 	"exocomp.dev/exocomp/internal/web"
 	"exocomp.dev/exocomp/internal/wire"
 )
@@ -322,10 +323,16 @@ func renderRemoteSources(cmd *cobra.Command, mode string, rows []wire.SourceView
 	}
 	for _, s := range rows {
 		pin := s.Ref
+		if s.Kind == store.SourceGit && pin == "" {
+			pin = "default"
+		}
 		if s.LastSyncSHA != "" {
-			pin = fmt.Sprintf("%s@%s", s.Ref, short(s.LastSyncSHA))
+			pin = fmt.Sprintf("%s@%s", pin, short(s.LastSyncSHA))
 		}
 		flags := ""
+		if s.Kind == store.SourceGit && !s.AutoSync {
+			flags += " no-auto-sync"
+		}
 		if s.Signed {
 			flags += " signed"
 		}

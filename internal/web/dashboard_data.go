@@ -445,7 +445,7 @@ func (s *Server) sources(r *http.Request) ([]sourceRow, error) {
 		out = append(out, sourceRow{
 			Name: src.Name, Kind: src.Kind, URI: src.URI, Ref: src.Ref,
 			SyncSHA: src.LastSyncSHA, Signed: src.Signed,
-			Signers: src.AllowedSigners != "", Enabled: src.Enabled,
+			Signers: src.AllowedSigners != "", Enabled: src.Enabled, AutoSync: src.AutoSync,
 		})
 	}
 	return out, nil

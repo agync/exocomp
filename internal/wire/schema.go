@@ -330,7 +330,10 @@ type SourceView struct {
 	// this source inherits when it passes none (Decision 0024). A binding name
 	// only, never a value; omitempty for the same reason as the egress default.
 	DefaultRunSecrets string `json:"default_run_secrets,omitempty"`
-	CreatedAt         string `json:"created_at,omitempty"`
+	// AutoSync reports whether a git source syncs before each run. Always false
+	// for path sources.
+	AutoSync  bool   `json:"auto_sync,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 // NewSourceList projects sources in store order.
@@ -342,6 +345,7 @@ func NewSourceList(sources []store.Source) []SourceView {
 			LastSyncSHA: s.LastSyncSHA, Signed: s.Signed, Writable: s.Writable, Enabled: s.Enabled,
 			ExtraEgressPorts:  s.ExtraEgressPorts,
 			DefaultRunSecrets: s.DefaultRunSecrets,
+			AutoSync:          s.AutoSync,
 			CreatedAt:         rfc3339(s.CreatedAt),
 		})
 	}
