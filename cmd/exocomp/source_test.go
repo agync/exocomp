@@ -14,6 +14,7 @@ import (
 
 	"exocomp.dev/exocomp/internal/deps"
 	"exocomp.dev/exocomp/internal/secrets"
+	"exocomp.dev/exocomp/internal/service"
 	"exocomp.dev/exocomp/internal/store"
 )
 
@@ -291,9 +292,9 @@ func TestForgeKnownHosts(t *testing.T) {
 		}
 	}
 
-	path, cleanup, err := forgeKnownHosts(ctx, st, "forge")
+	path, cleanup, err := service.ForgeKnownHosts(ctx, st, "forge")
 	if err != nil {
-		t.Fatalf("forgeKnownHosts: %v", err)
+		t.Fatalf("ForgeKnownHosts: %v", err)
 	}
 	defer cleanup()
 	if path == "" {
@@ -311,9 +312,9 @@ func TestForgeKnownHosts(t *testing.T) {
 	}
 
 	// A forge with no recorded key must not pin, or a first clone could never run.
-	p2, c2, err := forgeKnownHosts(ctx, st, "unrecorded")
+	p2, c2, err := service.ForgeKnownHosts(ctx, st, "unrecorded")
 	if err != nil {
-		t.Fatalf("forgeKnownHosts(unrecorded): %v", err)
+		t.Fatalf("ForgeKnownHosts(unrecorded): %v", err)
 	}
 	defer c2()
 	if p2 != "" {

@@ -279,7 +279,7 @@ func (s *Server) apiSourceSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.syncSource(r.Context(), name, req.Ref)
-	if errors.Is(err, errGitSync) {
+	if errors.Is(err, service.ErrGitSync) {
 		// git's own output can carry the forge's paths and messages; it goes to
 		// the daemon log, as the browser's Sync does.
 		s.log.Error("api: source sync failed", "source", name, "err", err.Error(), "by", actorFromRequest(r).Name)
