@@ -675,6 +675,9 @@ func TestSourceAutoSyncWebToggleAndDefaults(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("readonly auto-sync = %d, want 403", resp.StatusCode)
 	}
+	if got, err := h.store.SourceByName(ctx, "manual-git"); err != nil || got.AutoSync {
+		t.Fatalf("readonly auto-sync mutated store: %+v (%v)", got, err)
+	}
 
 	// Operator flips auto-sync on.
 	resp = postForm(t, opClient, ts.URL+"/sources/manual-git/auto-sync", url.Values{"auto_sync": {"on"}}, nil)
@@ -682,8 +685,52 @@ func TestSourceAutoSyncWebToggleAndDefaults(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("enable auto-sync = %d, want 303", resp.StatusCode)
 	}
-	if got, _ := h.store.SourceByName(ctx, "manual-git"); !got.AutoSync {
-		t.Fatalf("expected auto_sync=true after toggle on")
+	if got, err := h.store.SourceByName(ctx, "manual-git"); err != nil || !got.AutoSync {
+		t.Fatalf("after toggle on = %+v (%v), want auto_sync=true", got, err)
+	}
+
+	// Operator flips auto-sync back off.
+	resp = postForm(t, opClient, ts.URL+"/sources/manual-git/auto-sync", url.Values{"auto_sync": {"off"}}, nil)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("disable auto-sync = %d, want 303", resp.StatusCode)
+	}
+	if got, err := h.store.SourceByName(ctx, "manual-git"); err != nil || got.AutoSync {
+		t.Fatalf("after toggle off = %+v (%v), want auto_sync=false", got, err)
+	}
+
+	// 422 re-render for a git source keeps git fields visible and preserves ref/auto_sync.
+	resp = postForm(t, opClient, ts.URL+"/sources/add",
+		url.Values{
+			"name": {"manual-git"}, "location": {"git@example.com:manual.git"},
+			"ref": {"release"}, "auto_sync_present": {"1"}, "confirm_token": {op},
+		}, nil)
+	body = readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate git source = %d, want 422: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, `<div id="src-path-fields" hidden>`) {
+		t.Errorf("422 git form should hide path fields:\n%s", body)
+	}
+	if !strings.Contains(body, `<div id="src-git-fields">`) {
+		t.Errorf("422 git form should show git fields:\n%s", body)
+	}
+	if !strings.Contains(body, `value="release"`) || strings.Contains(body, `id="src-auto-sync" checked`) {
+		t.Errorf("422 git form lost ref or unchecked auto_sync state:\n%s", body)
+	}
+
+	// 422 re-render also preserves checked auto_sync=on.
+	resp = postForm(t, opClient, ts.URL+"/sources/add",
+		url.Values{
+			"name": {"manual-git"}, "location": {"git@example.com:manual.git"},
+			"ref": {"release"}, "auto_sync_present": {"1"}, "auto_sync": {"on"}, "confirm_token": {op},
+		}, nil)
+	body = readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate git source (checked) = %d, want 422: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, `id="src-auto-sync" checked`) {
+		t.Errorf("422 git form lost checked auto_sync state:\n%s", body)
 	}
 
 	// Path source refuses auto-sync with 422.
