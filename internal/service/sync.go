@@ -45,12 +45,16 @@ func (s *Service) SyncSource(ctx context.Context, opener SecretOpener, name, ref
 	}
 	defer release()
 
+	return s.syncSourceLocked(ctx, opener, src, loc.Root, refOverride)
+}
+
+func (s *Service) syncSourceLocked(ctx context.Context, opener SecretOpener, src store.Source, root, refOverride string) (source.SyncResult, error) {
 	ref := src.Ref
 	if refOverride != "" {
 		ref = refOverride
 	}
 
-	opts := source.SyncOptions{Root: loc.Root, URL: src.URI, Ref: ref, Signed: src.Signed}
+	opts := source.SyncOptions{Root: root, URL: src.URI, Ref: ref, Signed: src.Signed}
 	if src.DeployKeySecret != "" {
 		key, err := s.openSecret(ctx, opener, src.DeployKeySecret)
 		if err != nil {
@@ -105,24 +109,57 @@ func (s *Service) SyncSource(ctx context.Context, opener SecretOpener, name, ref
 // toggle is enabled. Empty names, missing sources, non-git sources, and sources
 // with auto_sync disabled are no-ops returning synced=false, err=nil.
 func (s *Service) SyncSourceForRun(ctx context.Context, opener SecretOpener, name string) (res source.SyncResult, synced bool, err error) {
+	res, synced, release, err := s.SyncSourceForRunHold(ctx, opener, name)
+	if release != nil {
+		release()
+	}
+	return res, synced, err
+}
+
+// SyncSourceForRunHold syncs a named git source (when auto_sync is on) under an
+// exclusive flock and downgrades it to a shared read lock on the same open file
+// description before returning. For non-git or missing sources it returns a
+// no-op release.
+func (s *Service) SyncSourceForRunHold(ctx context.Context, opener SecretOpener, name string) (res source.SyncResult, synced bool, release func(), err error) {
+	noop := func() {}
 	if name == "" {
-		return source.SyncResult{}, false, nil
+		return source.SyncResult{}, false, noop, nil
 	}
 	src, err := s.store.SourceByName(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
-		return source.SyncResult{}, false, nil
+		return source.SyncResult{}, false, noop, nil
 	}
 	if err != nil {
-		return source.SyncResult{}, false, err
+		return source.SyncResult{}, false, noop, err
 	}
-	if src.Kind != store.SourceGit || !src.AutoSync {
-		return source.SyncResult{}, false, nil
+	if src.Kind != store.SourceGit {
+		return source.SyncResult{}, false, noop, nil
 	}
-	res, err = s.SyncSource(ctx, opener, name, "")
+	loc, err := source.Resolve(s.dataDir, src.Kind, src.Name, src.URI, src.Writable)
 	if err != nil {
-		return source.SyncResult{}, false, err
+		return source.SyncResult{}, false, noop, fmt.Errorf("source sync: %w", err)
 	}
-	return res, true, nil
+	if !src.AutoSync {
+		rel, err := source.LockRead(ctx, loc.Root)
+		if err != nil {
+			return source.SyncResult{}, false, noop, fmt.Errorf("source sync: lock: %w", err)
+		}
+		return source.SyncResult{}, false, rel, nil
+	}
+	lock, err := source.LockSyncHandle(ctx, loc.Root)
+	if err != nil {
+		return source.SyncResult{}, false, noop, fmt.Errorf("source sync: lock: %w", err)
+	}
+	res, err = s.syncSourceLocked(ctx, opener, src, loc.Root, "")
+	if err != nil {
+		lock.Release()
+		return source.SyncResult{}, false, noop, err
+	}
+	if err := lock.DowngradeToRead(ctx); err != nil {
+		lock.Release()
+		return source.SyncResult{}, false, noop, fmt.Errorf("source sync: lock: %w", err)
+	}
+	return res, true, lock.Release, nil
 }
 
 func (s *Service) openSecret(ctx context.Context, opener SecretOpener, name string) ([]byte, error) {

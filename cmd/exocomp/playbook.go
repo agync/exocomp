@@ -143,6 +143,7 @@ func newPlaybookCmd() *cobra.Command {
 						privileged:          privileged,
 						egressPorts:         egressPorts,
 						sshIdentityFiles:    identityFiles,
+						skipPreSync:         true,
 					})
 				}
 				args[0] = pb
@@ -171,6 +172,7 @@ func newPlaybookCmd() *cobra.Command {
 				privileged:          privileged,
 				egressPorts:         egressPorts,
 				sshIdentityFiles:    identityFiles,
+				skipPreSync:         sourceName != "",
 			})
 			if err != nil {
 				return err
@@ -273,6 +275,8 @@ type playbookSpec struct {
 	// sshIdentityFiles are single ssh identity key files the run may read,
 	// validated and absolutized at the flag parse.
 	sshIdentityFiles []string
+	// skipPreSync avoids a second sync when sourcePlaybook already synced.
+	skipPreSync bool
 }
 
 // ansiblePassthrough splits the operator's flags into the argv passthrough and
@@ -381,7 +385,7 @@ func runPlaybook(ctx context.Context, out, warn io.Writer, spec playbookSpec) (c
 	if daemonRunning(ctx, dir) {
 		enq = daemonEnqueuer{st: st, dir: dir, out: out}
 	} else {
-		enq = playbookInlineEnqueuer{st: st, dir: dir, out: out, warn: warn}
+		enq = playbookInlineEnqueuer{st: st, dir: dir, out: out, warn: warn, skipPreSync: spec.skipPreSync}
 	}
 
 	res, err := service.New(st, dir, nil).RunPlaybook(ctx, enq, service.PlaybookInput{
@@ -431,13 +435,14 @@ func (d daemonEnqueuer) EnqueueGated(ctx context.Context, spec queue.Spec) (stor
 // with no daemon does. A playbook never gates, so EnqueueGated is present only
 // to satisfy the interface.
 type playbookInlineEnqueuer struct {
-	st        *store.Store
-	dir       string
-	out, warn io.Writer
+	st          *store.Store
+	dir         string
+	out, warn   io.Writer
+	skipPreSync bool
 }
 
 func (e playbookInlineEnqueuer) Enqueue(ctx context.Context, spec queue.Spec) (store.Job, error) {
-	return runPlaybookInline(ctx, e.st, e.dir, spec, e.out, e.warn, nil)
+	return runPlaybookInlineOpts(ctx, e.st, e.dir, spec, e.out, e.warn, nil, e.skipPreSync)
 }
 
 func (e playbookInlineEnqueuer) EnqueueGated(ctx context.Context, spec queue.Spec) (store.Job, error) {
@@ -482,7 +487,7 @@ func reportJobOutcome(out io.Writer, final store.Job) int {
 // would let `../` or an absolute path escape it. The root and read-only posture
 // come from sourceCheckoutRoot, the helper the run-cli and ad-hoc paths resolve
 // their working directory through.
-func sourcePlaybook(ctx context.Context, _ io.Writer, sourceName, playbook string) (hooked bool, abs, root string, readOnly bool, err error) {
+func sourcePlaybook(ctx context.Context, warn io.Writer, sourceName, playbook string) (hooked bool, abs, root string, readOnly bool, err error) {
 	dir, err := dataDir()
 	if err != nil {
 		return false, "", "", false, fmt.Errorf("source playbook: resolve data dir: %w", err)
@@ -500,6 +505,13 @@ func sourcePlaybook(ctx context.Context, _ io.Writer, sourceName, playbook strin
 	if err != nil {
 		return false, "", "", false, err
 	}
+	release, err := syncSourceBeforeRun(ctx, st, nil, dir, sourceName, func(msg string) {
+		_, _ = fmt.Fprintln(warn, msg)
+	})
+	if err != nil {
+		return false, "", "", false, fmt.Errorf("playbook run: %w", err)
+	}
+	defer release()
 	hooked, abs, err = service.New(st, dir, nil).ResolveSourcePlaybook(ctx, hooksOverridePath(dir, sourceName), sourceName, playbook)
 	return hooked, abs, root, readOnly, err
 }
@@ -521,6 +533,11 @@ func resolveInventoryArg(ctx context.Context, st *store.Store, dataDir, value st
 // a fact at enqueue time (the ad-hoc path records a privileged run there).
 func runPlaybookInline(ctx context.Context, st *store.Store, dir string, spec queue.Spec,
 	out, warn io.Writer, onEnqueued func(int64) error) (store.Job, error) {
+	return runPlaybookInlineOpts(ctx, st, dir, spec, out, warn, onEnqueued, false)
+}
+
+func runPlaybookInlineOpts(ctx context.Context, st *store.Store, dir string, spec queue.Spec,
+	out, warn io.Writer, onEnqueued func(int64) error, skipPreSync bool) (store.Job, error) {
 	var env *secrets.Envelope
 	if opened, err := secrets.Open(dir); err != nil {
 		_, _ = fmt.Fprintf(warn, "WARNING: no envelope in %s (%v): running without a vault "+
@@ -538,9 +555,14 @@ func runPlaybookInline(ctx context.Context, st *store.Store, dir string, spec qu
 		return store.Job{}, err
 	}
 
-	release, err := syncSourceBeforeRun(ctx, st, env, dir, spec.Source, func(msg string) {
-		_, _ = fmt.Fprintln(warn, msg)
-	})
+	var release func()
+	if skipPreSync {
+		release, err = lockSourceRead(ctx, st, dir, spec.Source)
+	} else {
+		release, err = syncSourceBeforeRun(ctx, st, env, dir, spec.Source, func(msg string) {
+			_, _ = fmt.Fprintln(warn, msg)
+		})
+	}
 	if err != nil {
 		return store.Job{}, err
 	}

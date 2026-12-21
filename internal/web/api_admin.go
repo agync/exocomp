@@ -255,9 +255,10 @@ func (s *Server) apiSourceRm(w http.ResponseWriter, r *http.Request) {
 }
 
 type sourceSyncedView struct {
-	Name string `json:"name"`
-	Ref  string `json:"ref"`
-	SHA  string `json:"sha"`
+	Name        string `json:"name"`
+	Ref         string `json:"ref"`
+	ResolvedRef string `json:"resolved_ref,omitempty"`
+	SHA         string `json:"sha"`
 }
 
 // apiSourceSync clones or fetches a git source and advances its pin, the same
@@ -303,7 +304,7 @@ func (s *Server) apiSourceSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("api: source synced", "source", name, "ref", res.Ref, "resolved_ref", res.ResolvedRef, "sha", res.SHA, "by", actorFromRequest(r).Name)
-	s.apiSuccess(w, kindSourceSynced, sourceSyncedView{Name: name, Ref: res.Ref, SHA: res.SHA})
+	s.apiSuccess(w, kindSourceSynced, sourceSyncedView{Name: name, Ref: res.Ref, ResolvedRef: res.ResolvedRef, SHA: res.SHA})
 }
 
 // apiSourceEgress replaces a source's default egress set (Decision 0023); an
@@ -378,9 +379,13 @@ func (s *Server) apiSourceRunSecrets(w http.ResponseWriter, r *http.Request) {
 // Body: {auto_sync}.
 func (s *Server) apiSourceAutoSync(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AutoSync bool `json:"auto_sync"`
+		AutoSync *bool `json:"auto_sync"`
 	}
 	if !s.decodeBody(w, r, &req) {
+		return
+	}
+	if req.AutoSync == nil {
+		s.badRequest(w, "auto_sync is required")
 		return
 	}
 	src, err := s.store.SourceByName(r.Context(), r.PathValue("name"))
@@ -388,7 +393,7 @@ func (s *Server) apiSourceAutoSync(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
-	updated, err := s.store.SetSourceAutoSync(r.Context(), src.ID, req.AutoSync)
+	updated, err := s.store.SetSourceAutoSync(r.Context(), src.ID, *req.AutoSync)
 	if err != nil {
 		s.adminFail(w, err)
 		return

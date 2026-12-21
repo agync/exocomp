@@ -22,6 +22,8 @@ func cleanGitEnv() []string {
 		out = append(out, kv)
 	}
 	return append(out,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=test",
 		"GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=test",
@@ -196,11 +198,22 @@ func TestSyncSourceSkipsLockedCommitWithoutTouchingDB(t *testing.T) {
 	if _, err := svc.SyncSource(ctx, nil, "pinned", ""); err != nil {
 		t.Fatalf("initial sync: %v", err)
 	}
+	// Remove the bare remote so any network/fetch attempt on the second sync fails.
+	if err := os.RemoveAll(strings.TrimPrefix(remoteURL, "file://")); err != nil {
+		t.Fatal(err)
+	}
 	res, err := svc.SyncSource(ctx, nil, "pinned", "")
 	if err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
 	if !res.Skipped || res.SHA != sha {
 		t.Fatalf("second sync = %+v, want Skipped=true SHA=%s", res, sha)
+	}
+	got, err := st.SourceByName(ctx, "pinned")
+	if err != nil {
+		t.Fatalf("SourceByName: %v", err)
+	}
+	if got.LastSyncSHA != sha || got.Ref != sha {
+		t.Fatalf("stored source changed after skipped sync: %+v", got)
 	}
 }

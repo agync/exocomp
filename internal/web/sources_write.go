@@ -85,6 +85,10 @@ func (s *Server) handleSourceAdd(w http.ResponseWriter, r *http.Request) {
 	name := r.PostFormValue("name")
 	location := strings.TrimSpace(r.PostFormValue("location"))
 	form := sourceFormVM{Name: name, Location: location, Ref: r.PostFormValue("ref")}
+	if r.PostFormValue("auto_sync_present") == "1" {
+		on := isAutoSyncTruthy(r.PostFormValue("auto_sync"))
+		form.AutoSync = &on
+	}
 
 	if err := naming.ValidateComponent("source", name); err != nil {
 		s.log.Info("web: source add refused", "err", err.Error(), "by", ident.token.Name)
@@ -183,10 +187,7 @@ func (s *Server) addGitSource(w http.ResponseWriter, r *http.Request, ident iden
 		return
 	}
 	ref := form.Ref
-	autoSync := true
-	if r.PostFormValue("auto_sync_present") == "1" {
-		autoSync = r.PostFormValue("auto_sync") == "on"
-	}
+	autoSync := form.AutoSyncChecked()
 
 	publicKey, err := s.createGitSource(r.Context(), store.Source{Name: name, URI: url, Ref: ref, AutoSync: autoSync})
 	if err != nil {
@@ -437,6 +438,15 @@ func (s *Server) handleSourceAutoSync(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("web: source auto-sync", "source", name, "auto_sync", posture, "by", ident.token.Name)
 	s.redirectFlash(w, r, "/sources/"+name, "set auto-sync "+posture+" for "+name)
+}
+
+func isAutoSyncTruthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "true", "1":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) sourceAutoSyncRefusal(w http.ResponseWriter, r *http.Request, name, msg string) {

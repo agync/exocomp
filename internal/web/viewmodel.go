@@ -1295,11 +1295,19 @@ type sourceFormVM struct {
 	Name         string
 	Location     string
 	Ref          string
+	AutoSync     *bool
 	ErrName      string
 	ErrLocation  string
 	ErrForm      string
 	FirstInvalid string
 	Submitting   bool
+}
+
+func (f *sourceFormVM) AutoSyncChecked() bool {
+	if f == nil || f.AutoSync == nil {
+		return true
+	}
+	return *f.AutoSync
 }
 
 func (f *sourceFormVM) effective() sourceFormVM {

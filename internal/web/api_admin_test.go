@@ -123,8 +123,15 @@ func TestAPISourceRoutes(t *testing.T) {
 			http.StatusBadRequest, "git source"},
 		{"add path auto-sync refused", http.MethodPost, "/api/v1/sources", `{"name":"badpath","path":"` + root + `","auto_sync":true}`,
 			http.StatusBadRequest, "git source"},
+		{"auto-sync missing field", http.MethodPut, "/api/v1/sources/fleet/auto-sync", `{}`,
+			http.StatusBadRequest, "auto_sync is required"},
 		{"auto-sync off", http.MethodPut, "/api/v1/sources/fleet/auto-sync", `{"auto_sync":false}`,
 			http.StatusOK, `"name":"fleet"`},
+	})
+	if got, err := h.store.SourceByName(context.Background(), "fleet"); err != nil || got.AutoSync {
+		t.Fatalf("after auto-sync off = %+v (%v), want auto_sync=false", got, err)
+	}
+	runAPICalls(t, ts.URL, op, []apiCall{
 		{"auto-sync on", http.MethodPut, "/api/v1/sources/fleet/auto-sync", `{"auto_sync":true}`,
 			http.StatusOK, `"auto_sync":true`},
 		{"egress", http.MethodPut, "/api/v1/sources/infra/egress", `{"ports":[443]}`, http.StatusOK, `"extra_egress_ports":[443]`},

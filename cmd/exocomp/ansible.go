@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"exocomp.dev/exocomp/internal/deps"
@@ -85,6 +86,10 @@ func (d ansibleJobDriver) Run(ctx context.Context, spec executor.Spec, sink exec
 		sink.Emit(executor.Event{Ts: time.Now().UTC(), Level: executor.LevelSystem, Msg: msg})
 	})
 	if err != nil {
+		if errors.Is(err, service.ErrGitSync) {
+			slog.Error("ansible: source sync failed", "job", spec.JobID, "source", job.Args.Source, "err", err.Error())
+			return executor.Result{}, fmt.Errorf("source sync: %q failed; check the daemon log", job.Args.Source)
+		}
 		return executor.Result{}, err
 	}
 	defer release()
@@ -214,11 +219,36 @@ func appendPEMMaterial(material [][]byte, pemBytes []byte) [][]byte {
 }
 
 // syncSourceBeforeRun brings a git source checkout up to date when auto_sync is
-// enabled, then holds a shared advisory lock for the lifetime of the run so a
-// concurrent sync cannot rewrite the tree mid-execution. Non-git, missing, and
-// empty source names return a no-op release without failing.
+// enabled and downgrades the exclusive sync lock to a shared read lock for the
+// lifetime of the run. Non-git, missing, and empty source names return a no-op
+// release without failing.
 func syncSourceBeforeRun(ctx context.Context, st *store.Store, env *secrets.Envelope,
 	dataDir, sourceName string, emit func(string)) (func(), error) {
+	var opener service.SecretOpener
+	if env != nil {
+		opener = env
+	}
+	res, synced, release, err := service.New(st, dataDir, nil).SyncSourceForRunHold(ctx, opener, sourceName)
+	if err != nil {
+		return release, err
+	}
+	if synced && emit != nil {
+		switch {
+		case res.Skipped:
+			emit(fmt.Sprintf("skipped sync for %s @ %s (commit locked)", sourceName, short(res.SHA)))
+		case res.Ref == "":
+			emit(fmt.Sprintf("synced default branch (%s) @ %s", res.ResolvedRef, short(res.SHA)))
+		default:
+			emit(fmt.Sprintf("synced %s @ %s", res.Ref, short(res.SHA)))
+		}
+	}
+	return release, nil
+}
+
+// lockSourceRead acquires a shared advisory flock for a named git source
+// without syncing, so hooks and pre-synced inline runs cannot race a concurrent
+// git reset/clean. Non-git, missing, and empty source names return a no-op.
+func lockSourceRead(ctx context.Context, st *store.Store, dataDir, sourceName string) (func(), error) {
 	noop := func() {}
 	if sourceName == "" {
 		return noop, nil
@@ -233,35 +263,9 @@ func syncSourceBeforeRun(ctx context.Context, st *store.Store, env *secrets.Enve
 	if src.Kind != store.SourceGit {
 		return noop, nil
 	}
-
-	if src.AutoSync {
-		var opener service.SecretOpener
-		if env != nil {
-			opener = env
-		}
-		res, synced, err := service.New(st, dataDir, nil).SyncSourceForRun(ctx, opener, sourceName)
-		if err != nil {
-			return noop, err
-		}
-		if synced && emit != nil {
-			switch {
-			case res.Skipped:
-				emit(fmt.Sprintf("skipped sync for %s @ %s (commit locked)", sourceName, short(res.SHA)))
-			case res.Ref == "":
-				emit(fmt.Sprintf("synced default branch (%s) @ %s", res.ResolvedRef, short(res.SHA)))
-			default:
-				emit(fmt.Sprintf("synced %s @ %s", res.Ref, short(res.SHA)))
-			}
-		}
-	}
-
 	loc, err := source.Resolve(dataDir, src.Kind, src.Name, src.URI, src.Writable)
 	if err != nil {
 		return noop, err
 	}
-	release, err := source.LockRead(ctx, loc.Root)
-	if err != nil {
-		return noop, err
-	}
-	return release, nil
+	return source.LockRead(ctx, loc.Root)
 }

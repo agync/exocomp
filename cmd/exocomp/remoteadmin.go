@@ -93,6 +93,10 @@ func runRemoteSourceSync(cmd *cobra.Command, rc *client.Client, name, ref string
 	}
 	return remoteAdminOut(cmd, client.KindSourceSynced, res, func() {
 		if res.Ref == "" {
+			if res.ResolvedRef != "" {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "synced %q to default branch (%s) (%s)\n", res.Name, res.ResolvedRef, short(res.SHA))
+				return
+			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "synced %q to default branch (%s)\n", res.Name, short(res.SHA))
 			return
 		}
