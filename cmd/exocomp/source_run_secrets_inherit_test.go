@@ -50,7 +50,7 @@ func TestAnsibleJobDriverInheritsSourceRunSecrets(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer func() { _ = st.Close() }()
-	src, err := st.CreateSource(ctx, store.Source{Name: "infra", Kind: store.SourceGit, Enabled: true})
+	src, err := st.CreateSource(ctx, store.Source{Name: "infra", Kind: store.SourceGit, URI: "https://forge.invalid/org/infra.git", AutoSync: false, Enabled: true})
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestRunPlaybookInlineInheritsSourceRunSecrets(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer func() { _ = st.Close() }()
-	src, err := st.CreateSource(ctx, store.Source{Name: "infra", Kind: store.SourceGit, Enabled: true})
+	src, err := st.CreateSource(ctx, store.Source{Name: "infra", Kind: store.SourceGit, URI: "https://forge.invalid/org/infra.git", AutoSync: false, Enabled: true})
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
