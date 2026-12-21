@@ -29,8 +29,13 @@ templ sourceDetail(vm sourceDetailVM) {
 			</div>
 			<dl class="kv">
 				<div><dt>URI</dt><dd class="mono wrap">{ orDash(vm.Source.URI) }</dd></div>
-				if vm.Source.Ref != "" {
+				if vm.Source.Kind == "git" && vm.Source.Ref == "" {
+					<div><dt>Ref</dt><dd class="mono">default branch</dd></div>
+				} else if vm.Source.Ref != "" {
 					<div><dt>Ref</dt><dd class="mono">{ vm.Source.Ref }</dd></div>
+				}
+				if vm.Source.Kind == "git" {
+					<div><dt>Auto-sync</dt><dd class="mono">{ vm.Source.AutoSyncLabel() }</dd></div>
 				}
 				<div><dt>Last sync</dt>
 					<dd class={ templ.KV("mono", true), templ.KV("wait-text", vm.Source.NeverSynced()) }>{ vm.Source.LastSyncLabel() }</dd>
@@ -75,6 +80,29 @@ templ sourceDetail(vm sourceDetailVM) {
 			<p class="meta mt8">Sync with "Sync now" or run <code>exocomp source sync { vm.Source.Name }</code> on the host to bring the checkout down and read its playbooks.</p>
 		}
 		if vm.Operator {
+			if vm.Source.Kind == "git" {
+				<div class="card span2 mt18">
+					<div class="kicker">Auto-sync</div>
+					<form method="post" action={ templ.SafeURL(urlWithBase(vm.Page.Base, "/sources/" + vm.Source.Name + "/auto-sync")) } class="writeform">
+						if vm.Source.AutoSync {
+							<input type="hidden" name="auto_sync" value="off"/>
+							<p class="meta">Enabled — syncs before each run (locked commit SHAs skip the network when clean HEAD matches).</p>
+							@formStatus(false, vm.AutoSyncRefusal, "Updating auto-sync")
+							<div class="actions">
+								<button type="submit" class="btn">Disable auto-sync</button>
+							</div>
+						} else {
+							<input type="hidden" name="auto_sync" value="on"/>
+							<p class="meta">Disabled — runs use the existing checkout until synced manually.</p>
+							@formStatus(false, vm.AutoSyncRefusal, "Updating auto-sync")
+							<div class="actions">
+								<button type="submit" class="btn">Enable auto-sync</button>
+							</div>
+						}
+					</form>
+					<p class="meta">{ vm.AutoSyncCliEcho() } on the host</p>
+				</div>
+			}
 			<div class="card span2 mt18">
 				<div class="kicker">Egress default</div>
 				<form method="post" action={ templ.SafeURL(urlWithBase(vm.Page.Base, "/sources/" + vm.Source.Name + "/egress")) } class="writeform">

@@ -118,7 +118,15 @@ func TestAPISourceRoutes(t *testing.T) {
 			http.StatusBadRequest, "allowed_signers"},
 		{"bad name", http.MethodPost, "/api/v1/sources", `{"name":"../x","path":"/srv"}`, http.StatusBadRequest, ""},
 		{"add git", http.MethodPost, "/api/v1/sources", `{"name":"fleet","url":"git@forge.invalid:me/fleet.git"}`,
-			http.StatusOK, `"public_key":"ssh-ed25519 `},
+			http.StatusOK, `"auto_sync":true`},
+		{"auto-sync path refused", http.MethodPut, "/api/v1/sources/infra/auto-sync", `{"auto_sync":true}`,
+			http.StatusBadRequest, "git source"},
+		{"add path auto-sync refused", http.MethodPost, "/api/v1/sources", `{"name":"badpath","path":"` + root + `","auto_sync":true}`,
+			http.StatusBadRequest, "git source"},
+		{"auto-sync off", http.MethodPut, "/api/v1/sources/fleet/auto-sync", `{"auto_sync":false}`,
+			http.StatusOK, `"name":"fleet"`},
+		{"auto-sync on", http.MethodPut, "/api/v1/sources/fleet/auto-sync", `{"auto_sync":true}`,
+			http.StatusOK, `"auto_sync":true`},
 		{"egress", http.MethodPut, "/api/v1/sources/infra/egress", `{"ports":[443]}`, http.StatusOK, `"extra_egress_ports":[443]`},
 		{"bad egress", http.MethodPut, "/api/v1/sources/infra/egress", `{"ports":[70000]}`, http.StatusBadRequest, ""},
 		{"unbound run-secrets", http.MethodPut, "/api/v1/sources/infra/run-secrets", `{"binding":"none"}`,
@@ -131,6 +139,9 @@ func TestAPISourceRoutes(t *testing.T) {
 	fleet, err := h.store.SourceByName(context.Background(), "fleet")
 	if err != nil || fleet.DeployKeySecret == "" {
 		t.Fatalf("git source = %+v (%v), want a sealed deploy key", fleet, err)
+	}
+	if fleet.Ref != "" || !fleet.AutoSync {
+		t.Fatalf("git source defaults = (ref=%q, auto_sync=%v), want (\"\", true)", fleet.Ref, fleet.AutoSync)
 	}
 	if _, err := h.store.GetSecret(context.Background(), fleet.DeployKeySecret); err != nil {
 		t.Fatalf("deploy key not sealed: %v", err)

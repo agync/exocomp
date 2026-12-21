@@ -1075,14 +1075,32 @@ type ntfyTestStatus struct {
 // run's tree comes from, whether its ref is signed, and the commit its last
 // sync landed on. Read-only — registration stays a CLI-and-local-auth path.
 type sourceRow struct {
-	Name    string
-	Kind    string // git|path
-	URI     string
-	Ref     string
-	SyncSHA string
-	Signed  bool
-	Signers bool // an allowed-signers set is pinned (exocomp-owned trust)
-	Enabled bool
+	Name     string
+	Kind     string // git|path
+	URI      string
+	Ref      string
+	SyncSHA  string
+	Signed   bool
+	Signers  bool // an allowed-signers set is pinned (exocomp-owned trust)
+	Enabled  bool
+	AutoSync bool
+}
+
+// RefLabel renders the ref cell: "default" for a git source tracking the remote
+// default branch, otherwise the stored ref or a dash.
+func (r sourceRow) RefLabel() string {
+	if r.Kind == store.SourceGit && r.Ref == "" {
+		return "default"
+	}
+	return orDash(r.Ref)
+}
+
+// AutoSyncLabel renders a git source's auto-sync posture for display.
+func (r sourceRow) AutoSyncLabel() string {
+	if r.AutoSync {
+		return "on"
+	}
+	return "off"
 }
 
 // Short renders a sync sha at the length a human scans, never the full 40.

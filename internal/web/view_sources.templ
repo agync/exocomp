@@ -36,7 +36,9 @@ templ sourcesList(vm sourcesVM) {
 					</div>
 					<div id="src-git-fields" hidden>
 						<label for="src-ref">Ref</label>
-						<input id="src-ref" name="ref" type="text" autocomplete="off" placeholder="main" value={ vm.Form.effective().Ref }/>
+						<input id="src-ref" name="ref" type="text" autocomplete="off" placeholder="default branch (empty) or branch/tag/commit" value={ vm.Form.effective().Ref }/>
+						<input type="hidden" name="auto_sync_present" value="1"/>
+						<label class="checkline"><input type="checkbox" name="auto_sync" id="src-auto-sync" checked/> auto-sync before each run</label>
 						if !vm.SealAvailable {
 							<p class="meta">Sealing is not available on this surface (this process holds no envelope).</p>
 						} else {
@@ -145,7 +147,7 @@ templ sourcesList(vm sourcesVM) {
 									<td data-label="Source"><a href={ templ.SafeURL(urlWithBase(vm.Page.Base, "/sources/" + sc.Name)) }>{ sc.Name }</a></td>
 									<td class="mono" data-label="Kind">{ sc.Kind }</td>
 									<td class="mono wrap uri" data-label="URI">{ orDash(sc.URI) }</td>
-									<td class="mono wrap" data-label="Ref">{ orDash(sc.Ref) }</td>
+									<td class="mono wrap" data-label="Ref">{ sc.RefLabel() }</td>
 									<td data-label="Trust">@signedChip(sc)</td>
 									<td class="right mono" data-label="Last sync">
 										if sc.NeverSynced() {
@@ -182,7 +184,11 @@ templ sourceGitResult(vm sourceGitResultVM) {
 		<h1>Registered { vm.Name }</h1>
 		<div class="card span2 mt18">
 			<div class="kicker">Add this deploy key to the forge — it is not shown again</div>
-			<h3>{ vm.Name } · { vm.URL } (ref { vm.Ref })</h3>
+			if vm.Ref == "" {
+				<h3>{ vm.Name } · { vm.URL } (default branch)</h3>
+			} else {
+				<h3>{ vm.Name } · { vm.URL } (ref { vm.Ref })</h3>
+			}
 			<pre class="secretbox" aria-label="deploy key">{ vm.PublicAuthorizedKey }</pre>
 			<p class="meta">Add it as a read-only deploy key on the forge, then sync with <code>exocomp source sync { vm.Name }</code>.</p>
 		</div>

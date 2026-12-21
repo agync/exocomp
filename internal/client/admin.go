@@ -40,6 +40,7 @@ type SourceAddRequest struct {
 	Writable       bool   `json:"writable,omitempty"`
 	Signed         bool   `json:"signed,omitempty"`
 	AllowedSigners string `json:"allowed_signers,omitempty"`
+	AutoSync       *bool  `json:"auto_sync,omitempty"`
 }
 
 // SourceAdded is a registered source and, for a git source, the deploy key's
@@ -173,6 +174,14 @@ func (c *Client) SetSourceRunSecrets(ctx context.Context, name, binding string) 
 	var out wire.SourceView
 	err := c.call(ctx, http.MethodPut, "/api/v1/sources/"+pathEscape(name)+"/run-secrets", nil,
 		map[string]string{"binding": binding}, KindSource, &out)
+	return out, err
+}
+
+// SetSourceAutoSync enables or disables pre-run auto-sync on a git source.
+func (c *Client) SetSourceAutoSync(ctx context.Context, name string, enabled bool) (wire.SourceView, error) {
+	var out wire.SourceView
+	err := c.call(ctx, http.MethodPut, "/api/v1/sources/"+pathEscape(name)+"/auto-sync", nil,
+		map[string]bool{"auto_sync": enabled}, KindSource, &out)
 	return out, err
 }
 

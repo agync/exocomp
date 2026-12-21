@@ -43,6 +43,7 @@ var remoteCapable = map[string]bool{
 	"source sync":        true,
 	"source egress":      true,
 	"source run-secrets": true,
+	"source auto-sync":   true,
 	"secrets add":        true,
 	"secrets list":       true,
 	"secrets replace":    true,

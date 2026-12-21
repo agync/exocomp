@@ -143,6 +143,15 @@ func TestRemoteGitSourceAddReturnsTheDeployKey(t *testing.T) {
 	if key := openOnDaemon(t, d, src.DeployKeySecret); !strings.Contains(key, "PRIVATE KEY") {
 		t.Fatal("the deploy key sealed on the daemon is not a private key")
 	}
+	if src.Ref != "" || !src.AutoSync {
+		t.Fatalf("remote git source defaults = (ref=%q, auto_sync=%v), want (\"\", true)", src.Ref, src.AutoSync)
+	}
+	if out, _, err := runRoot(t, []string{"source", "auto-sync", "infra", "off"}); err != nil || !strings.Contains(out, "auto-sync: off") {
+		t.Fatalf("remote source auto-sync off = (%q, %v)", out, err)
+	}
+	if got, err := d.st.SourceByName(context.Background(), "infra"); err != nil || got.AutoSync {
+		t.Fatalf("remote source auto-sync off = %+v (%v), want auto_sync=false", got, err)
+	}
 	if strings.Contains(out, "PRIVATE KEY") {
 		t.Fatal("the private deploy key left the daemon")
 	}

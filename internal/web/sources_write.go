@@ -45,6 +45,7 @@ func (s *Server) registerSourceWrite(mux *http.ServeMux) {
 	mux.HandleFunc("POST /sources/{name}/disable", s.requireAuth(s.handleSourceSetEnabled(false)))
 	mux.HandleFunc("POST /sources/{name}/egress", s.requireAuth(s.handleSourceEgress))
 	mux.HandleFunc("POST /sources/{name}/run-secrets", s.requireAuth(s.handleSourceRunSecrets))
+	mux.HandleFunc("POST /sources/{name}/auto-sync", s.requireAuth(s.handleSourceAutoSync))
 	mux.HandleFunc("POST /sources/{name}/rm", s.requireAuth(s.handleSourceRm))
 }
 
@@ -182,11 +183,12 @@ func (s *Server) addGitSource(w http.ResponseWriter, r *http.Request, ident iden
 		return
 	}
 	ref := form.Ref
-	if ref == "" {
-		ref = "main"
+	autoSync := true
+	if r.PostFormValue("auto_sync_present") == "1" {
+		autoSync = r.PostFormValue("auto_sync") == "on"
 	}
 
-	publicKey, err := s.createGitSource(r.Context(), store.Source{Name: name, URI: url, Ref: ref})
+	publicKey, err := s.createGitSource(r.Context(), store.Source{Name: name, URI: url, Ref: ref, AutoSync: autoSync})
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
 			s.log.Info("web: source add refused", "err", err.Error(), "by", ident.token.Name)
@@ -393,6 +395,56 @@ func (s *Server) sourceRunSecretsRefusal(w http.ResponseWriter, r *http.Request,
 	}
 	vm.RunSecretsRefusal = msg
 	vm.RunSecretsInput = typed
+	s.render(w, r, http.StatusUnprocessableEntity, sourceDetail(vm))
+}
+
+func (s *Server) handleSourceAutoSync(w http.ResponseWriter, r *http.Request) {
+	ident, ok := s.writeGuard(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	src, err := s.store.SourceByName(r.Context(), name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.Error(w, "no source named "+name, http.StatusNotFound)
+			return
+		}
+		s.fail(w, r, err)
+		return
+	}
+	var enabled bool
+	switch strings.ToLower(strings.TrimSpace(r.PostFormValue("auto_sync"))) {
+	case "on", "true", "1":
+		enabled = true
+	case "off", "false", "0":
+		enabled = false
+	default:
+		s.sourceAutoSyncRefusal(w, r, name, "Choose on or off for auto-sync.")
+		return
+	}
+	if _, err := s.store.SetSourceAutoSync(r.Context(), src.ID, enabled); err != nil {
+		if errors.Is(err, store.ErrValidation) {
+			s.sourceAutoSyncRefusal(w, r, name, "Auto-sync applies to git sources only.")
+			return
+		}
+		s.fail(w, r, err)
+		return
+	}
+	posture := "off"
+	if enabled {
+		posture = "on"
+	}
+	s.log.Info("web: source auto-sync", "source", name, "auto_sync", posture, "by", ident.token.Name)
+	s.redirectFlash(w, r, "/sources/"+name, "set auto-sync "+posture+" for "+name)
+}
+
+func (s *Server) sourceAutoSyncRefusal(w http.ResponseWriter, r *http.Request, name, msg string) {
+	vm, err := s.sourceDetailVMFor(w, r, name)
+	if err != nil {
+		return
+	}
+	vm.AutoSyncRefusal = msg
 	s.render(w, r, http.StatusUnprocessableEntity, sourceDetail(vm))
 }
 

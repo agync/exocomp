@@ -542,3 +542,46 @@ func localOriginRepo(t *testing.T) (repo, headSHA string) {
 	run("tag", "v1.0.0")
 	return repo, run("rev-parse", "HEAD")
 }
+
+func TestSourceAddDefaultRefAndAutoSyncCLI(t *testing.T) {
+	dir := initForSource(t)
+
+	out, err := runSource(t, "add", "infra", "--url", "git@forge:org/infra.git")
+	if err != nil {
+		t.Fatalf("source add --url: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, "default branch") {
+		t.Fatalf("expected default branch in output: %q", out)
+	}
+	if out, err = runSource(t, "auto-sync", "infra", "off"); err != nil {
+		t.Fatalf("source auto-sync off: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, "auto-sync: off") {
+		t.Fatalf("unexpected auto-sync output: %q", out)
+	}
+	listOut, err := runSource(t, "list")
+	if err != nil {
+		t.Fatalf("source list: %v", err)
+	}
+	if !strings.Contains(listOut, "default") || !strings.Contains(listOut, "no-auto-sync") {
+		t.Fatalf("source list missing default/no-auto-sync: %q", listOut)
+	}
+	if _, err := runSource(t, "add", "local", "--path", t.TempDir(), "--auto-sync"); err == nil {
+		t.Fatal("expected --auto-sync on path source to fail")
+	}
+	if _, err := runSource(t, "add", "local", "--path", t.TempDir()); err != nil {
+		t.Fatalf("source add --path: %v", err)
+	}
+	if _, err := runSource(t, "auto-sync", "local", "on"); err == nil {
+		t.Fatal("expected source auto-sync on path source to fail")
+	}
+	st, err := store.Open(filepath.Join(dir, "exocomp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	src, err := st.SourceByName(context.Background(), "infra")
+	if err != nil || src.Ref != "" || src.AutoSync {
+		t.Fatalf("infra = %+v (%v), want ref=\"\" auto_sync=false", src, err)
+	}
+}
