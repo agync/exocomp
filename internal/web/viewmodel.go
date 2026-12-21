@@ -12,6 +12,7 @@ import (
 	"exocomp.dev/exocomp/internal/executor"
 	"exocomp.dev/exocomp/internal/litestream"
 	"exocomp.dev/exocomp/internal/reactive"
+	"exocomp.dev/exocomp/internal/source"
 	"exocomp.dev/exocomp/internal/store"
 	"exocomp.dev/exocomp/internal/wire"
 )
@@ -1310,6 +1311,10 @@ func (f *sourceFormVM) AutoSyncChecked() bool {
 	return *f.AutoSync
 }
 
+func (f *sourceFormVM) IsGit() bool {
+	return f != nil && source.LooksLikeGitURL(f.Location)
+}
+
 func (f *sourceFormVM) effective() sourceFormVM {
 	if f == nil {
 		return sourceFormVM{}
@@ -1347,6 +1352,15 @@ func (f *sourceFormVM) locationField() fieldMeta {
 		Placeholder: "/abs/or/relative/path · git@host:org/repo.git · https://host/org/repo.git",
 		Help:        "An absolute path, or a git@host / https://host clone URL.",
 		ErrMsg:      v.ErrLocation, FirstInvalid: v.FirstInvalid == "location",
+	}
+}
+
+func (f *sourceFormVM) refField() fieldMeta {
+	v := f.effective()
+	return fieldMeta{
+		ID: "src-ref", Label: "Ref", Name: "ref", Value: v.Ref,
+		Placeholder: "default branch (empty) or branch/tag/commit",
+		Help:        "Leave empty to track the remote default branch.",
 	}
 }
 

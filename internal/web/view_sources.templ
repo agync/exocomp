@@ -31,12 +31,11 @@ templ sourcesList(vm sourcesVM) {
 					@fieldInput(vm.Form.nameField())
 					@fieldInput(vm.Form.locationField())
 					<p class="meta" id="src-hint"></p>
-					<div id="src-path-fields">
+					<div id="src-path-fields" hidden?={ vm.Form.IsGit() }>
 						<label class="checkline"><input type="checkbox" name="writable" id="src-writable"/> writable (default is read-only)</label>
 					</div>
-					<div id="src-git-fields" hidden>
-						<label for="src-ref">Ref</label>
-						<input id="src-ref" name="ref" type="text" autocomplete="off" placeholder="default branch (empty) or branch/tag/commit" value={ vm.Form.effective().Ref }/>
+					<div id="src-git-fields" hidden?={ !vm.Form.IsGit() }>
+						@fieldInput(vm.Form.refField())
 						<input type="hidden" name="auto_sync_present" value="1"/>
 						<label class="checkline"><input type="checkbox" name="auto_sync" id="src-auto-sync" checked?={ vm.Form.AutoSyncChecked() }/> auto-sync before each run</label>
 						if !vm.SealAvailable {
@@ -65,52 +64,6 @@ templ sourcesList(vm sourcesVM) {
 					</script>
 				}
 				@sourceFormJS()
-				<script>
-				(function () {
-					var loc = document.getElementById("src-location");
-					var hint = document.getElementById("src-hint");
-					var pathFields = document.getElementById("src-path-fields");
-					var gitFields = document.getElementById("src-git-fields");
-					var confirmOpen = document.getElementById("src-confirm-open");
-					var confirmPanel = document.getElementById("src-confirm-panel");
-					if (!loc || !hint || !pathFields || !gitFields) return;
-
-					// Mirrors source.LooksLikeGitURL loosely: an explicit scheme, or
-					// scp-like [user@]host:path. Progressive disclosure only — the
-					// server re-derives this from the same field and is authoritative.
-					function looksLikeGitURL(raw) {
-						var u = (raw || "").trim();
-						if (u === "") return false;
-						if (/^(https?|ssh|git|ftps?):\/\//i.test(u)) return true;
-						var colon = u.indexOf(":");
-						if (colon < 0) return false;
-						var slash = u.indexOf("/");
-						if (slash >= 0 && slash < colon) return false;
-						var host = u.slice(0, colon);
-						var at = host.lastIndexOf("@");
-						if (at >= 0) return true;
-						return host.length > 1 && (host.indexOf(".") >= 0 || host === "localhost");
-					}
-
-					function refresh() {
-						var isGit = looksLikeGitURL(loc.value);
-						pathFields.hidden = isGit;
-						gitFields.hidden = !isGit;
-						hint.textContent = loc.value.trim() === "" ? "" : (isGit ? "→ git source (a deploy key will be generated)" : "→ path source");
-					}
-					loc.addEventListener("input", refresh);
-					refresh();
-
-					if (confirmOpen && confirmPanel) {
-						confirmOpen.addEventListener("click", function () {
-							confirmPanel.hidden = false;
-							confirmOpen.hidden = true;
-							var cf = document.getElementById("src-cf");
-							if (cf) cf.focus();
-						});
-					}
-				})();
-				</script>
 			}
 		}
 		<div class="card span2 mt18 tray">
@@ -211,15 +164,57 @@ templ sourceReauthNotice(p page) {
 // server-rendered refusals (JS-off gets the same bytes as a full re-render),
 // anything else follows the redirect and its success flash. After a refusal a
 // field re-validates on blur and clears when right; the primary disables only
-// while submitting. The path/git toggle and the confirm-token panel are the
-// form's own script (above); this one owns validation and the submit wire.
+// while submitting. sourceFormWire also owns the path/git progressive disclosure
+// and confirm-token reveal so a 422 fragment swap re-attaches every listener.
 templ sourceFormJS() {
 	<script>
 	(function () {
+		// Mirrors source.LooksLikeGitURL loosely: an explicit scheme, or
+		// scp-like [user@]host:path. Progressive disclosure only — the
+		// server re-derives this from the same field and is authoritative.
+		function looksLikeGitURL(raw) {
+			var u = (raw || "").trim();
+			if (u === "") return false;
+			if (/^(https?|ssh|git|ftps?):\/\//i.test(u)) return true;
+			var colon = u.indexOf(":");
+			if (colon < 0) return false;
+			var slash = u.indexOf("/");
+			if (slash >= 0 && slash < colon) return false;
+			var host = u.slice(0, colon);
+			var at = host.lastIndexOf("@");
+			if (at >= 0) return true;
+			return host.length > 1 && (host.indexOf(".") >= 0 || host === "localhost");
+		}
+
 		function sourceFormWire() {
 			var form = document.getElementById("src-add-form");
 			if (!form || form.dataset.srcWired) return;
 			form.dataset.srcWired = "1";
+
+			var loc = form.querySelector("#src-location");
+			var hint = form.querySelector("#src-hint");
+			var pathFields = form.querySelector("#src-path-fields");
+			var gitFields = form.querySelector("#src-git-fields");
+			var confirmOpen = form.querySelector("#src-confirm-open");
+			var confirmPanel = form.querySelector("#src-confirm-panel");
+			if (loc && hint && pathFields && gitFields) {
+				function refresh() {
+					var isGit = looksLikeGitURL(loc.value);
+					pathFields.hidden = isGit;
+					gitFields.hidden = !isGit;
+					hint.textContent = loc.value.trim() === "" ? "" : (isGit ? "→ git source (a deploy key will be generated)" : "→ path source");
+				}
+				loc.addEventListener("input", refresh);
+				refresh();
+			}
+			if (confirmOpen && confirmPanel) {
+				confirmOpen.addEventListener("click", function () {
+					confirmPanel.hidden = false;
+					confirmOpen.hidden = true;
+					var cf = form.querySelector("#src-cf");
+					if (cf) cf.focus();
+				});
+			}
 
 			function restoreMeta(input) {
 				input.removeAttribute("aria-invalid");
