@@ -74,6 +74,9 @@ templ sourceDetail(vm sourceDetailVM) {
 				if vm.SyncRefusal != "" {
 					@formStatus(false, vm.SyncRefusal)
 				}
+				if vm.Source.Kind != "git" && vm.AutoSyncRefusal != "" {
+					@formStatus(false, vm.AutoSyncRefusal)
+				}
 			}
 		</div>
 		if vm.Source.NeverSynced() {

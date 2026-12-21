@@ -38,7 +38,7 @@ templ sourcesList(vm sourcesVM) {
 						<label for="src-ref">Ref</label>
 						<input id="src-ref" name="ref" type="text" autocomplete="off" placeholder="default branch (empty) or branch/tag/commit" value={ vm.Form.effective().Ref }/>
 						<input type="hidden" name="auto_sync_present" value="1"/>
-						<label class="checkline"><input type="checkbox" name="auto_sync" id="src-auto-sync" checked/> auto-sync before each run</label>
+						<label class="checkline"><input type="checkbox" name="auto_sync" id="src-auto-sync" checked?={ vm.Form.AutoSyncChecked() }/> auto-sync before each run</label>
 						if !vm.SealAvailable {
 							<p class="meta">Sealing is not available on this surface (this process holds no envelope).</p>
 						} else {

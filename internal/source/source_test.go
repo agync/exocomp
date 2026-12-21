@@ -515,6 +515,45 @@ func TestSyncLockSerializesSyncAndRead(t *testing.T) {
 	r3()
 }
 
+func TestSyncFailsClosedWhenRemoteBranchMissing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real git")
+	}
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	work := t.TempDir()
+	home := t.TempDir()
+	git(t, home, filepath.Dir(bare), "init", "--bare", "-b", "main", bare)
+	git(t, home, work, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(work, "site.yml"), []byte("- hosts: v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, work, "add", "site.yml")
+	git(t, home, work, "commit", "-m", "v1")
+	git(t, home, work, "remote", "add", "origin", "file://"+bare)
+	git(t, home, work, "push", "-u", "origin", "main")
+	git(t, home, work, "checkout", "-b", "ephemeral")
+	git(t, home, work, "push", "-u", "origin", "ephemeral")
+	v1SHA := git(t, home, work, "rev-parse", "HEAD")
+
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "sources", "infra")
+	if _, err := source.Sync(ctx, source.SyncOptions{Root: root, URL: "file://" + bare, Ref: "ephemeral"}); err != nil {
+		t.Fatalf("initial sync ephemeral: %v", err)
+	}
+	// Plant a stale local refs/heads/ephemeral and delete the remote branch.
+	git(t, home, root, "branch", "-f", "ephemeral", v1SHA)
+	git(t, home, work, "push", "origin", "--delete", "ephemeral")
+
+	for _, ref := range []string{"ephemeral", "refs/heads/ephemeral", "does-not-exist"} {
+		if _, err := source.Sync(ctx, source.SyncOptions{Root: root, URL: "file://" + bare, Ref: ref}); err == nil {
+			t.Fatalf("Sync(%q) succeeded after remote branch deletion, want error", ref)
+		}
+		if head := git(t, home, root, "rev-parse", "HEAD"); head != v1SHA {
+			t.Fatalf("checkout HEAD changed to %s after failed sync of %q", head, ref)
+		}
+	}
+}
+
 func TestSyncSignedRefRefusesUnsigned(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires real git")

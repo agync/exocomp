@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"exocomp.dev/exocomp/internal/api"
 	"exocomp.dev/exocomp/internal/executor"
+	"exocomp.dev/exocomp/internal/hooks"
 	"exocomp.dev/exocomp/internal/queue"
 	"exocomp.dev/exocomp/internal/secrets"
 	"exocomp.dev/exocomp/internal/service"
@@ -27,6 +32,8 @@ func cleanTestGitEnv() []string {
 		out = append(out, kv)
 	}
 	return append(out,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=test",
 		"GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=test",
@@ -291,6 +298,9 @@ func TestSourceAutoSyncFailureFailsClosed(t *testing.T) {
 	if !strings.Contains(msgs, "source sync:") {
 		t.Fatalf("expected source sync failure in events:\n%s", msgs)
 	}
+	if strings.Contains(msgs, brokenURL) || strings.Contains(msgs, strings.TrimPrefix(brokenURL, "file://")) {
+		t.Fatalf("raw git URL or path leaked into job events:\n%s", msgs)
+	}
 	if _, err := os.Stat(ranMarker); err == nil {
 		t.Fatal("ansible-playbook ran despite sync failure")
 	}
@@ -307,5 +317,168 @@ func TestSourceAutoSyncFailureFailsClosed(t *testing.T) {
 	}
 	if _, err := os.Stat(ranMarker); err == nil {
 		t.Fatal("ansible-playbook ran inline despite sync failure")
+	}
+}
+
+func TestHookJobDriverHoldsSourceReadLock(t *testing.T) {
+	st, env, dir := openAutoSyncFixture(t)
+	ctx := context.Background()
+	remoteURL, _, _ := initAutoSyncRemote(t, "main")
+
+	if _, err := st.CreateSource(ctx, store.Source{
+		Name: "infra", Kind: store.SourceGit, URI: remoteURL, Ref: "main", AutoSync: true, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.New(st, dir, nil).SyncSource(ctx, env, "infra", ""); err != nil {
+		t.Fatal(err)
+	}
+	loc, err := source.Resolve(dir, store.SourceGit, "infra", remoteURL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := filepath.Join(t.TempDir(), "started")
+	release := filepath.Join(t.TempDir(), "release")
+	drv := hookJobDriver{store: st, env: env, dataDir: dir}
+	q := queue.New(st, drv, queue.Options{Workers: 1, PollInterval: 10 * time.Millisecond})
+	job, err := q.Enqueue(ctx, queue.Spec{
+		Runbook: "hook", Kind: hooks.JobKind, Trigger: "manual",
+		Argv:   []string{"sh", "-c", `touch "$1"; while [ ! -f "$2" ]; do sleep 0.02; done`, "_", started, release},
+		Dir:    loc.Root,
+		Source: "infra",
+	})
+	if err != nil {
+		t.Fatalf("enqueue hook: %v", err)
+	}
+
+	drainErr := make(chan error, 1)
+	go func() {
+		drainErr <- q.Drain(ctx)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = os.WriteFile(release, []byte("go"), 0o644)
+			t.Fatal("hook did not start before deadline")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	lockCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	unlock, err := source.LockSync(lockCtx, loc.Root)
+	if err == nil {
+		unlock()
+		_ = os.WriteFile(release, []byte("go"), 0o644)
+		t.Fatal("source.LockSync succeeded while hookJobDriver was running")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		_ = os.WriteFile(release, []byte("go"), 0o644)
+		t.Fatalf("source.LockSync err = %v, want DeadlineExceeded", err)
+	}
+
+	if err := os.WriteFile(release, []byte("go"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-drainErr; err != nil {
+		t.Fatalf("drain hook: %v", err)
+	}
+	final, err := st.GetJob(ctx, job.ID)
+	if err != nil || final.State != store.StateSucceeded {
+		t.Fatalf("hook job = %+v (%v), want succeeded", final, err)
+	}
+
+	postUnlock, err := source.LockSync(ctx, loc.Root)
+	if err != nil {
+		t.Fatalf("source.LockSync after hook completion: %v", err)
+	}
+	postUnlock()
+}
+
+func TestBootstrapAndHandoffSyncSourceBeforeHooks(t *testing.T) {
+	st, env, dir := openAutoSyncFixture(t)
+	ctx := context.Background()
+	remoteURL, work, _ := initAutoSyncRemote(t, "main")
+
+	if _, err := st.CreateSource(ctx, store.Source{
+		Name: "infra", Kind: store.SourceGit, URI: remoteURL, Ref: "main", AutoSync: true, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.New(st, dir, nil).SyncSource(ctx, env, "infra", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a running daemon so bootstrap and handoff proceed to compose steps.
+	lock, err := acquireServeLock(dir)
+	if err != nil {
+		t.Fatalf("acquireServeLock: %v", err)
+	}
+	defer lock.release()
+	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	}))
+	defer healthSrv.Close()
+	if err := api.WriteAddress(filepath.Join(dir, api.AddressFile), healthSrv.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+
+	tofuDir := t.TempDir()
+	if _, err := st.CreateWorkspace(ctx, store.Workspace{Name: "edge", TofuDir: tofuDir}); err != nil {
+		t.Fatal(err)
+	}
+	pb := filepath.Join(t.TempDir(), "site.yml")
+	if err := os.WriteFile(pb, []byte("---\n- hosts: all\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Push a commit adding .exocomp/hooks.yml so stale checkouts have no hooks.
+	pushHook := func(cmd string) string {
+		hookDir := filepath.Join(work, ".exocomp")
+		if err := os.MkdirAll(hookDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(hookDir, "hooks.yml"), []byte("pre_run:\n  - name: prep\n    run: \""+cmd+"\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runAutoSyncGit(t, work, "add", ".exocomp/hooks.yml")
+		runAutoSyncGit(t, work, "commit", "-m", "hook "+cmd)
+		runAutoSyncGit(t, work, "push", "origin", "main")
+		return runAutoSyncGit(t, work, "rev-parse", "HEAD")
+	}
+
+	sha2 := pushHook("echo v2")
+	var out, warn bytes.Buffer
+	if err := runBootstrap(ctx, &out, &warn, outputText, bootstrapSpec{
+		workspace: "edge", playbook: pb, sourceName: "infra",
+	}); err != nil {
+		t.Fatalf("runBootstrap: %v", err)
+	}
+	if !strings.Contains(warn.String(), "synced main @ "+short(sha2)) {
+		t.Fatalf("bootstrap warn missing sync line:\n%s", warn.String())
+	}
+	if !strings.Contains(out.String(), "(3 step(s))") {
+		t.Fatalf("bootstrap did not compose synced pre_run hook:\n%s", out.String())
+	}
+
+	sha3 := pushHook("echo v3")
+	out.Reset()
+	warn.Reset()
+	if err := runHandoff(ctx, &out, &warn, handoffSpec{
+		workspace: "edge", playbook: pb, sourceName: "infra",
+	}); err != nil {
+		t.Fatalf("runHandoff: %v", err)
+	}
+	if !strings.Contains(warn.String(), "synced main @ "+short(sha3)) {
+		t.Fatalf("handoff warn missing sync line:\n%s", warn.String())
+	}
+	if !strings.Contains(out.String(), "(3 step(s))") {
+		t.Fatalf("handoff did not compose synced pre_run hook:\n%s", out.String())
 	}
 }

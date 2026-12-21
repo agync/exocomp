@@ -34,6 +34,12 @@ func (d hookJobDriver) Run(ctx context.Context, spec executor.Spec, sink executo
 		return executor.Result{}, err
 	}
 
+	release, err := lockSourceRead(ctx, d.store, d.dataDir, job.Args.Source)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	defer release()
+
 	runSecrets, secretPlain, err := resolveRunSecrets(ctx, d.store, d.env, job.Args.RunSecretBinding, "")
 	if err != nil {
 		return executor.Result{}, err

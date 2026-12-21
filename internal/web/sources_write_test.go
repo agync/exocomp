@@ -694,7 +694,7 @@ func TestSourceAutoSyncWebToggleAndDefaults(t *testing.T) {
 	}
 	resp = postForm(t, opClient, ts.URL+"/sources/local/auto-sync", url.Values{"auto_sync": {"on"}}, nil)
 	body = readBody(t, resp)
-	if resp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("path auto-sync = %d, want 422: %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Auto-sync applies to git sources only.") {
+		t.Fatalf("path auto-sync = %d, want 422 with refusal text: %s", resp.StatusCode, body)
 	}
 }

@@ -156,6 +156,8 @@ type runSpec struct {
 	// sshIdentityFiles are single ssh identity key files the play step may
 	// read, validated and absolutized at the flag parse.
 	sshIdentityFiles []string
+	// skipPreSync avoids a second sync when sourcePlaybook already synced.
+	skipPreSync bool
 }
 
 // runWithHooks resolves a source's hooks + gate and composes them with the main
@@ -196,9 +198,22 @@ func runWithHooks(ctx context.Context, out, warn io.Writer, rs runSpec) (err err
 		return fmt.Errorf("run: %w", err)
 	}
 
-	release, err := syncSourceBeforeRun(ctx, st, nil, dir, src.Name, func(msg string) {
-		_, _ = fmt.Fprintln(warn, msg)
-	})
+	// The chain progresses only while a daemon drives the sequencer; without one
+	// the gated steps would sit unreleased. Check before syncing so a rejected
+	// run leaves the checkout untouched.
+	if !daemonRunning(ctx, dir) {
+		return errors.New("run: no running daemon; start `exocomp serve` " +
+			"(its sequencer drives the workflow and resumes it after a restart)")
+	}
+
+	var release func()
+	if rs.skipPreSync {
+		release, err = lockSourceRead(ctx, st, dir, src.Name)
+	} else {
+		release, err = syncSourceBeforeRun(ctx, st, nil, dir, src.Name, func(msg string) {
+			_, _ = fmt.Fprintln(warn, msg)
+		})
+	}
 	if err != nil {
 		return fmt.Errorf("run: %w", err)
 	}
@@ -222,14 +237,6 @@ func runWithHooks(ctx context.Context, out, warn io.Writer, rs runSpec) (err err
 	steps, err := composeRunSteps(loc.Root, loc.ReadOnly, playbook, invPath, invName, rs, hk)
 	if err != nil {
 		return err
-	}
-
-	// The chain progresses only while a daemon drives the sequencer; without one
-	// the gated steps would sit unreleased. This is the same contract as the
-	// handoff, and it is why the hook and gate drivers live in the daemon.
-	if !daemonRunning(ctx, dir) {
-		return errors.New("run: no running daemon; start `exocomp serve` " +
-			"(its sequencer drives the workflow and resumes it after a restart)")
 	}
 
 	workflowID := fmt.Sprintf("run:%s:%d", src.Name, time.Now().UTC().UnixNano())

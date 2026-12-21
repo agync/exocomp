@@ -58,9 +58,10 @@ type SourceRemoved struct {
 
 // SourceSynced is the pin a sync advanced to.
 type SourceSynced struct {
-	Name string `json:"name"`
-	Ref  string `json:"ref"`
-	SHA  string `json:"sha"`
+	Name        string `json:"name"`
+	Ref         string `json:"ref"`
+	ResolvedRef string `json:"resolved_ref,omitempty"`
+	SHA         string `json:"sha"`
 }
 
 // SecretAddRequest seals Value, or a minted value with Generate. Value travels

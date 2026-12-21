@@ -301,7 +301,9 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 // pin a run to an old commit.
 func resolveSyncTarget(run func(string, ...string) (string, error), root, ref string) (target, resolvedRef string, err error) {
 	if ref == "" {
-		_, _ = run(root, "remote", "set-head", "origin", "--auto")
+		if _, herr := run(root, "remote", "set-head", "origin", "--auto"); herr != nil {
+			return "", "", fmt.Errorf("source: sync %s: refresh remote default branch: %w", root, herr)
+		}
 		sym, serr := run(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 		if serr != nil {
 			return "", "", fmt.Errorf("source: sync %s: cannot determine remote default branch: %w", root, serr)
@@ -310,12 +312,15 @@ func resolveSyncTarget(run func(string, ...string) (string, error), root, ref st
 		resolvedRef = strings.TrimPrefix(target, "refs/remotes/origin/")
 		return target, resolvedRef, nil
 	}
+	if isHexSHA(ref) {
+		return ref, ref, nil
+	}
 	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
 		remoteRef := "refs/remotes/origin/" + branch
 		if _, rerr := run(root, "show-ref", "--verify", "--quiet", remoteRef); rerr == nil {
 			return remoteRef, ref, nil
 		}
-		return ref, ref, nil
+		return "", "", fmt.Errorf("source: sync %s: remote branch %q not found on origin", root, ref)
 	}
 	if strings.HasPrefix(ref, "refs/remotes/") || strings.HasPrefix(ref, "origin/") || strings.HasPrefix(ref, "refs/tags/") {
 		return ref, ref, nil
@@ -328,7 +333,12 @@ func resolveSyncTarget(run func(string, ...string) (string, error), root, ref st
 	if _, rerr := run(root, "show-ref", "--verify", "--quiet", tagRef); rerr == nil {
 		return tagRef, ref, nil
 	}
-	return ref, ref, nil
+	if isAbbrevHexSHA(ref) {
+		if _, herr := run(root, "show-ref", "--verify", "--quiet", "refs/heads/"+ref); herr != nil {
+			return ref, ref, nil
+		}
+	}
+	return "", "", fmt.Errorf("source: sync %s: remote branch or tag %q not found on origin", root, ref)
 }
 
 // matchesLockedCommit reports whether ref is a commit SHA matching HEAD. An

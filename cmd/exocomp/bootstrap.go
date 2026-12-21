@@ -385,7 +385,14 @@ func runBootstrap(ctx context.Context, out, warn io.Writer, mode string, bs boot
 		if serr != nil {
 			return fmt.Errorf("bootstrap: %w", serr)
 		}
+		release, serr := syncSourceBeforeRun(ctx, st, nil, dir, src.Name, func(msg string) {
+			_, _ = fmt.Fprintln(warn, msg)
+		})
+		if serr != nil {
+			return fmt.Errorf("bootstrap: %w", serr)
+		}
 		hk, serr := hooks.Resolve(loc.Root, hooksOverridePath(dir, src.Name))
+		release()
 		if serr != nil {
 			return serr
 		}

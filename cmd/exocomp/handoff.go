@@ -278,7 +278,14 @@ func runHandoff(ctx context.Context, out, warn io.Writer, hs handoffSpec) (err e
 		if serr != nil {
 			return fmt.Errorf("handoff: %w", serr)
 		}
+		release, serr := syncSourceBeforeRun(ctx, st, nil, dir, src.Name, func(msg string) {
+			_, _ = fmt.Fprintln(warn, msg)
+		})
+		if serr != nil {
+			return fmt.Errorf("handoff: %w", serr)
+		}
 		hk, serr := hooks.Resolve(loc.Root, hooksOverridePath(dir, src.Name))
+		release()
 		if serr != nil {
 			return serr
 		}
