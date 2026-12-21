@@ -128,14 +128,15 @@ func LooksLikeGitURL(raw string) bool {
 	return false
 }
 
-// SyncOptions drives one sync of a git source to a pinned ref.
+// SyncOptions drives one sync of a git source to a ref (branch, tag, commit),
+// or to the remote's default branch when Ref is empty.
 type SyncOptions struct {
 	// Root is the checkout directory in the data volume (Locality.Root).
 	Root string
 	// URL is the clone URL.
 	URL string
-	// Ref is the branch, tag, or commit the control plane pins to. Required:
-	// a run executes exactly this tree, never "whatever HEAD moved to".
+	// Ref is the branch, tag, or commit the control plane tracks. Empty tracks
+	// the remote's default branch (refs/remotes/origin/HEAD).
 	Ref string
 	// DeployKeyPEM is the OpenSSH private key opened from the envelope, held
 	// only for the length of this call. Empty syncs a public repo.
@@ -148,7 +149,7 @@ type SyncOptions struct {
 	// (the ansible-pull trust anchor). A ref that does not verify fails the sync.
 	Signed bool
 	// AllowedSignersFile is git's SSH allowed-signers file, needed to verify an
-	// SSH-signed tag. Empty leaves git to use its own gpg/ssh configuration.
+	// SSH-signed tag or commit. Empty fails closed when Signed is true.
 	AllowedSignersFile string
 	// Git overrides the binary. Empty resolves git on PATH.
 	Git string
@@ -156,14 +157,22 @@ type SyncOptions struct {
 
 // SyncResult is what a completed sync landed on.
 type SyncResult struct {
+	// Ref is the configured ref ("" when tracking the remote default branch).
 	Ref string
-	SHA string
+	// ResolvedRef is the concrete ref synced (e.g. "trunk" when Ref is "").
+	ResolvedRef string
+	SHA         string
+	// Skipped is true when a commit-locked source already matched HEAD with a
+	// clean working tree (zero network calls).
+	Skipped bool
 }
 
-// Sync brings Root to the pinned ref: it clones on first use, fetches
-// afterwards, verifies the ref's signature when required, then checks out the
-// ref detached and reports the resolved commit. Correctness is decided by git's
-// exit codes; captured output only enriches an error message.
+// Sync brings Root to the configured ref (or the remote default branch when Ref
+// is empty): it skips fetching when locked to a commit SHA that already matches
+// HEAD, clones on first use, fetches otherwise, verifies the target's signature
+// when required, then checks out detached and reports the resolved commit.
+// Correctness is decided by git's exit codes; captured output only enriches an
+// error message.
 //
 // The deploy key is written to a 0700 file for the length of the call and
 // removed on return — never left on disk, never placed in argv or the process
@@ -172,11 +181,9 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	if opts.Root == "" {
 		return SyncResult{}, fmt.Errorf("source: sync: empty checkout root")
 	}
-	if strings.TrimSpace(opts.Ref) == "" {
-		return SyncResult{}, fmt.Errorf("source: sync %s: no ref to pin", opts.Root)
-	}
-	if !ValidRef(opts.Ref) {
-		return SyncResult{}, fmt.Errorf("source: sync %s: %q is not a git ref", opts.Root, opts.Ref)
+	ref := strings.TrimSpace(opts.Ref)
+	if ref != "" && !ValidRef(ref) {
+		return SyncResult{}, fmt.Errorf("source: sync %s: %q is not a git ref", opts.Root, ref)
 	}
 	git := opts.Git
 	if git == "" {
@@ -201,6 +208,35 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	if err != nil {
 		return SyncResult{}, err
 	}
+
+	// Fast path for a commit-locked source already checked out: skip all network
+	// calls. Still verify the signature when Signed (fail closed, local only) and
+	// reset/clean if the working tree was dirtied.
+	if cloned && ref != "" {
+		if head, matched := matchesLockedCommit(run, opts.Root, ref); matched {
+			if opts.Signed {
+				if err := verifyRef(ctx, git, opts, head, sshCommand); err != nil {
+					return SyncResult{}, err
+				}
+			}
+			status, err := run(opts.Root, "status", "--porcelain", "--ignored", "--untracked-files=all")
+			if err != nil {
+				return SyncResult{}, err
+			}
+			if strings.TrimSpace(status) == "" {
+				return SyncResult{Ref: ref, ResolvedRef: ref, SHA: head, Skipped: true}, nil
+			}
+			if _, err := run(opts.Root, "reset", "--hard", head); err != nil {
+				return SyncResult{}, err
+			}
+			if _, err := run(opts.Root, "clean", "-fdx"); err != nil {
+				return SyncResult{}, err
+			}
+			return SyncResult{Ref: ref, ResolvedRef: ref, SHA: head, Skipped: false}, nil
+		}
+	}
+
+	needFetch := true
 	if !cloned {
 		if err := os.MkdirAll(filepath.Dir(opts.Root), 0o700); err != nil {
 			return SyncResult{}, fmt.Errorf("source: sync: sources dir: %w", err)
@@ -208,22 +244,44 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 		if _, err := run("", "clone", "--no-checkout", "--", opts.URL, opts.Root); err != nil {
 			return SyncResult{}, err
 		}
-	} else if _, err := run(opts.Root, "fetch", "--tags", "--prune", "origin"); err != nil {
+		needFetch = false
+	} else if isHexSHA(ref) {
+		// Full SHA already present in the local object DB needs no fetch.
+		if _, err := run(opts.Root, "cat-file", "-e", ref+"^{commit}"); err == nil {
+			needFetch = false
+		}
+	}
+
+	if needFetch {
+		if _, err := run(opts.Root, "fetch", "--tags", "--prune", "origin"); err != nil {
+			return SyncResult{}, err
+		}
+	}
+	if isHexSHA(ref) {
+		if _, err := run(opts.Root, "cat-file", "-e", ref+"^{commit}"); err != nil {
+			if _, ferr := run(opts.Root, "fetch", "origin", ref); ferr != nil {
+				return SyncResult{}, ferr
+			}
+		}
+	}
+
+	target, resolvedRef, err := resolveSyncTarget(run, opts.Root, ref)
+	if err != nil {
 		return SyncResult{}, err
 	}
 
 	if opts.Signed {
-		if err := verifyRef(ctx, git, opts, sshCommand); err != nil {
+		if err := verifyRef(ctx, git, opts, target, sshCommand); err != nil {
 			return SyncResult{}, err
 		}
 	}
 
-	// Detach onto the pinned ref, then hard-reset so a force-pushed branch or a
-	// dirty tree from a prior run cannot leave stray files the run would read.
-	if _, err := run(opts.Root, "checkout", "--detach", "--force", opts.Ref); err != nil {
+	// Detach onto the resolved target, then hard-reset so a force-pushed branch
+	// or a dirty tree from a prior run cannot leave stray files the run would read.
+	if _, err := run(opts.Root, "checkout", "--detach", "--force", target); err != nil {
 		return SyncResult{}, err
 	}
-	if _, err := run(opts.Root, "reset", "--hard", opts.Ref); err != nil {
+	if _, err := run(opts.Root, "reset", "--hard", target); err != nil {
 		return SyncResult{}, err
 	}
 	if _, err := run(opts.Root, "clean", "-fdx"); err != nil {
@@ -234,14 +292,106 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	if err != nil {
 		return SyncResult{}, err
 	}
-	return SyncResult{Ref: opts.Ref, SHA: strings.TrimSpace(sha)}, nil
+	return SyncResult{Ref: ref, ResolvedRef: resolvedRef, SHA: strings.TrimSpace(sha)}, nil
 }
 
-// verifyRef requires a good signature on the pinned ref: a signed tag first,
-// falling back to a signed commit, so either the ansible-pull tag model or a
-// commit-signing workflow satisfies the trust anchor. A ref with no valid
-// signature fails the sync — the bad commit cannot reach the fleet.
-func verifyRef(ctx context.Context, git string, opts SyncOptions, sshCommand string) error {
+// resolveSyncTarget maps a configured ref onto the git refspec Sync checks out.
+// Empty tracks the remote default branch; bare and refs/heads/ branch names
+// resolve through refs/remotes/origin/ so a clone's stale local branch cannot
+// pin a run to an old commit.
+func resolveSyncTarget(run func(string, ...string) (string, error), root, ref string) (target, resolvedRef string, err error) {
+	if ref == "" {
+		_, _ = run(root, "remote", "set-head", "origin", "--auto")
+		sym, serr := run(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+		if serr != nil {
+			return "", "", fmt.Errorf("source: sync %s: cannot determine remote default branch: %w", root, serr)
+		}
+		target = strings.TrimSpace(sym)
+		resolvedRef = strings.TrimPrefix(target, "refs/remotes/origin/")
+		return target, resolvedRef, nil
+	}
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		remoteRef := "refs/remotes/origin/" + branch
+		if _, rerr := run(root, "show-ref", "--verify", "--quiet", remoteRef); rerr == nil {
+			return remoteRef, ref, nil
+		}
+		return ref, ref, nil
+	}
+	if strings.HasPrefix(ref, "refs/remotes/") || strings.HasPrefix(ref, "origin/") || strings.HasPrefix(ref, "refs/tags/") {
+		return ref, ref, nil
+	}
+	remoteRef := "refs/remotes/origin/" + ref
+	if _, rerr := run(root, "show-ref", "--verify", "--quiet", remoteRef); rerr == nil {
+		return remoteRef, ref, nil
+	}
+	tagRef := "refs/tags/" + ref
+	if _, rerr := run(root, "show-ref", "--verify", "--quiet", tagRef); rerr == nil {
+		return tagRef, ref, nil
+	}
+	return ref, ref, nil
+}
+
+// matchesLockedCommit reports whether ref is a commit SHA matching HEAD. An
+// abbreviated SHA only matches when no branch or tag of the same name exists
+// locally, so a hex-named branch still fetches from the remote.
+func matchesLockedCommit(run func(string, ...string) (string, error), root, ref string) (head string, matched bool) {
+	if isHexSHA(ref) {
+		out, err := run(root, "rev-parse", "--verify", "HEAD")
+		if err != nil {
+			return "", false
+		}
+		head = strings.TrimSpace(out)
+		return head, strings.EqualFold(head, ref)
+	}
+	if !isAbbrevHexSHA(ref) {
+		return "", false
+	}
+	for _, prefix := range []string{"refs/remotes/origin/", "refs/tags/", "refs/heads/"} {
+		if _, err := run(root, "show-ref", "--verify", "--quiet", prefix+ref); err == nil {
+			return "", false
+		}
+	}
+	out, err := run(root, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", false
+	}
+	head = strings.TrimSpace(out)
+	if !strings.HasPrefix(strings.ToLower(head), strings.ToLower(ref)) {
+		return "", false
+	}
+	resolved, err := run(root, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", false
+	}
+	return head, strings.EqualFold(strings.TrimSpace(resolved), head)
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isDigit := c >= '0' && c <= '9'
+		isLower := c >= 'a' && c <= 'f'
+		isUpper := c >= 'A' && c <= 'F'
+		if !isDigit && !isLower && !isUpper {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func isHexSHA(s string) bool {
+	return (len(s) == 40 || len(s) == 64) && isHex(s)
+}
+
+func isAbbrevHexSHA(s string) bool {
+	return len(s) >= 7 && len(s) <= 39 && isHex(s)
+}
+
+// verifyRef requires a good signature on the resolved target: a signed tag
+// first, falling back to a signed commit, so either the ansible-pull tag model
+// or a commit-signing workflow satisfies the trust anchor. A target with no
+// valid signature fails the sync — the bad commit cannot reach the fleet.
+func verifyRef(ctx context.Context, git string, opts SyncOptions, target, sshCommand string) error {
 	// Fail closed: a --signed source with no exocomp-owned allowed-signers must
 	// never fall back to the ambient host git config. Whatever keys
 	// that config happens to name — a permissive or attacker-influenced
@@ -249,7 +399,7 @@ func verifyRef(ctx context.Context, git string, opts SyncOptions, sshCommand str
 	// gets accepted. Refuse rather than verify against trust exocomp does not own.
 	if strings.TrimSpace(opts.AllowedSignersFile) == "" {
 		return fmt.Errorf("source: sync %s: --signed requires an exocomp-owned allowed-signers file; "+
-			"refusing to verify ref %q against the ambient git configuration", opts.Root, opts.Ref)
+			"refusing to verify ref %q against the ambient git configuration", opts.Root, target)
 	}
 
 	// Pin verification to the SSH signature format and exocomp's own signers,
@@ -259,16 +409,16 @@ func verifyRef(ctx context.Context, git string, opts SyncOptions, sshCommand str
 		"-c", "gpg.ssh.allowedSignersFile=" + opts.AllowedSignersFile,
 	}
 
-	tagArgs := append(append([]string{}, config...), "verify-tag", opts.Ref)
+	tagArgs := append(append([]string{}, config...), "verify-tag", target)
 	if _, err := runGit(ctx, git, opts.Root, sshCommand, tagArgs...); err == nil {
 		return nil
 	}
-	commitArgs := append(append([]string{}, config...), "verify-commit", opts.Ref)
+	commitArgs := append(append([]string{}, config...), "verify-commit", target)
 	if _, err := runGit(ctx, git, opts.Root, sshCommand, commitArgs...); err == nil {
 		return nil
 	}
 	return fmt.Errorf("source: sync %s: ref %q carries no verifiable signature; "+
-		"refusing to advance a signed source to an unsigned ref", opts.Root, opts.Ref)
+		"refusing to advance a signed source to an unsigned ref", opts.Root, target)
 }
 
 // sshCommand writes the deploy key to a 0700 file and returns the

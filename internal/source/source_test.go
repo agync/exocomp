@@ -2,11 +2,13 @@ package source_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -203,14 +205,314 @@ func TestSyncClonesAndPins(t *testing.T) {
 	}
 }
 
-func TestSyncNeedsRef(t *testing.T) {
-	t.Parallel()
-	_, err := source.Sync(context.Background(), source.SyncOptions{
-		Root: filepath.Join(t.TempDir(), "x"), URL: "/nonexistent",
-	})
-	if err == nil {
-		t.Fatal("sync without a ref should fail")
+func TestSyncDefaultBranchWhenRefEmpty(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real git")
 	}
+	home := t.TempDir()
+	repo := t.TempDir()
+	git(t, home, repo, "init", "-b", "trunk")
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, repo, "add", "site.yml")
+	git(t, home, repo, "commit", "-m", "v1")
+	v1SHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "sources", "infra")
+	res, err := source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: ""})
+	if err != nil {
+		t.Fatalf("sync default branch: %v", err)
+	}
+	if res.Ref != "" || res.ResolvedRef != "trunk" || res.SHA != v1SHA {
+		t.Fatalf("sync default branch = %+v, want ref=\"\" resolved=\"trunk\" sha=%q", res, v1SHA)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, repo, "commit", "-am", "v2")
+	v2SHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: ""})
+	if err != nil {
+		t.Fatalf("re-sync default branch: %v", err)
+	}
+	if res.SHA != v2SHA || res.ResolvedRef != "trunk" {
+		t.Fatalf("re-sync default branch = %+v, want resolved=\"trunk\" sha=%q", res, v2SHA)
+	}
+
+	git(t, home, repo, "checkout", "-b", "release")
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: rel\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, repo, "commit", "-am", "rel")
+	relSHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: ""})
+	if err != nil {
+		t.Fatalf("re-sync switched default branch: %v", err)
+	}
+	if res.SHA != relSHA || res.ResolvedRef != "release" {
+		t.Fatalf("switched default branch = %+v, want resolved=\"release\" sha=%q", res, relSHA)
+	}
+}
+
+func TestSyncBranchTracksRemoteAdvances(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real git")
+	}
+	repo, home, v1SHA := originRepo(t)
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "sources", "infra")
+
+	res, err := source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: "main"})
+	if err != nil {
+		t.Fatalf("initial sync main: %v", err)
+	}
+	if res.SHA != v1SHA {
+		t.Fatalf("initial main sha = %q, want %q", res.SHA, v1SHA)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, repo, "commit", "-am", "v2")
+	v2SHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: "main"})
+	if err != nil {
+		t.Fatalf("re-sync main: %v", err)
+	}
+	if res.SHA != v2SHA {
+		t.Fatalf("re-sync main stayed at %q, want %q", res.SHA, v2SHA)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: v3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, repo, "commit", "-am", "v3")
+	v3SHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: "refs/heads/main"})
+	if err != nil {
+		t.Fatalf("re-sync refs/heads/main: %v", err)
+	}
+	if res.SHA != v3SHA {
+		t.Fatalf("re-sync refs/heads/main stayed at %q, want %q", res.SHA, v3SHA)
+	}
+
+	git(t, home, repo, "checkout", "-b", "dev")
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: dev\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, repo, "commit", "-am", "dev")
+	devSHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: "dev"})
+	if err != nil {
+		t.Fatalf("sync dev branch: %v", err)
+	}
+	if res.SHA != devSHA {
+		t.Fatalf("dev branch sha = %q, want %q", res.SHA, devSHA)
+	}
+}
+
+func TestSyncCommitLockedSkipsNetworkWhenMatching(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real git")
+	}
+	repo, home, v1SHA := originRepo(t)
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "sources", "infra")
+
+	res, err := source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: v1SHA})
+	if err != nil {
+		t.Fatalf("initial sync commit: %v", err)
+	}
+	if res.SHA != v1SHA {
+		t.Fatalf("initial commit sha = %q, want %q", res.SHA, v1SHA)
+	}
+
+	// Break origin so any fetch attempt fails immediately.
+	git(t, home, root, "remote", "set-url", "origin", "/nonexistent/origin.git")
+
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: "/nonexistent/origin.git", Ref: v1SHA})
+	if err != nil {
+		t.Fatalf("locked full SHA sync hit network: %v", err)
+	}
+	if res.SHA != v1SHA || !res.Skipped {
+		t.Fatalf("locked full SHA = %+v, want skipped=true sha=%q", res, v1SHA)
+	}
+
+	shortSHA := v1SHA[:8]
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: "/nonexistent/origin.git", Ref: shortSHA})
+	if err != nil {
+		t.Fatalf("locked short SHA sync hit network: %v", err)
+	}
+	if res.SHA != v1SHA || !res.Skipped {
+		t.Fatalf("locked short SHA = %+v, want skipped=true sha=%q", res, v1SHA)
+	}
+
+	// Dirty file is cleaned locally without touching the remote.
+	dirty := filepath.Join(root, "stray.txt")
+	if err := os.WriteFile(dirty, []byte("dirty"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = source.Sync(ctx, source.SyncOptions{Root: root, URL: "/nonexistent/origin.git", Ref: v1SHA})
+	if err != nil {
+		t.Fatalf("locked dirty sync hit network: %v", err)
+	}
+	if res.Skipped {
+		t.Fatal("dirty locked commit reported skipped=true")
+	}
+	if _, err := os.Stat(dirty); !os.IsNotExist(err) {
+		t.Fatal("dirty file was not cleaned on locked commit")
+	}
+}
+
+func TestSyncCommitLockedFetchesWhenMismatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real git")
+	}
+	repo, home, v1SHA := originRepo(t)
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "sources", "infra")
+
+	if _, err := source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: v1SHA}); err != nil {
+		t.Fatalf("initial sync v1: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, home, repo, "commit", "-am", "v2")
+	v2SHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	res, err := source.Sync(ctx, source.SyncOptions{Root: root, URL: repo, Ref: v2SHA})
+	if err != nil {
+		t.Fatalf("sync mismatched commit v2: %v", err)
+	}
+	if res.SHA != v2SHA || res.Skipped {
+		t.Fatalf("sync v2 = %+v, want skipped=false sha=%q", res, v2SHA)
+	}
+}
+
+func TestSyncSignedLockedCommitChecksSignersLocally(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real git")
+	}
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen not available")
+	}
+	repo, home, _ := originRepo(t)
+	key, err := source.GenerateDeployKey("signer")
+	if err != nil {
+		t.Fatalf("generate signer: %v", err)
+	}
+	keyPath := filepath.Join(home, "sign")
+	if err := os.WriteFile(keyPath, key.PrivatePEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(key.PublicAuthorizedKey)
+	allowedPath := filepath.Join(home, "allowed_signers")
+	if err := os.WriteFile(allowedPath, []byte("signer@exocomp "+fields[0]+" "+fields[1]+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "site.yml"), []byte("- hosts: signed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", repo, "commit", "-S", "-am", "signed commit")
+	cmd.Env = append(gitEnv(home),
+		"GIT_CONFIG_COUNT=3",
+		"GIT_CONFIG_KEY_0=gpg.format", "GIT_CONFIG_VALUE_0=ssh",
+		"GIT_CONFIG_KEY_1=user.signingkey", "GIT_CONFIG_VALUE_1="+keyPath,
+		"GIT_CONFIG_KEY_2=user.email", "GIT_CONFIG_VALUE_2=signer@exocomp",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("signed commit: %v\n%s", err, out)
+	}
+	signedSHA := git(t, home, repo, "rev-parse", "HEAD")
+
+	root := filepath.Join(t.TempDir(), "sources", "infra")
+	ctx := context.Background()
+	// Empty ref (default branch) verifies the tip commit signature.
+	res, err := source.Sync(ctx, source.SyncOptions{
+		Root: root, URL: repo, Ref: "", Signed: true, AllowedSignersFile: allowedPath,
+	})
+	if err != nil {
+		t.Fatalf("signed default branch sync failed: %v", err)
+	}
+	if res.SHA != signedSHA || res.ResolvedRef != "main" {
+		t.Fatalf("signed default = %+v, want resolved=main sha=%q", res, signedSHA)
+	}
+
+	// Matching locked commit still fails closed when AllowedSignersFile is empty.
+	git(t, home, root, "remote", "set-url", "origin", "/nonexistent/origin.git")
+	if _, err := source.Sync(ctx, source.SyncOptions{
+		Root: root, URL: "/nonexistent/origin.git", Ref: signedSHA, Signed: true,
+	}); err == nil || !strings.Contains(err.Error(), "allowed-signers") {
+		t.Fatalf("signed locked commit without signers = %v, want allowed-signers refusal", err)
+	}
+
+	// With signers, matching locked commit succeeds with Skipped=true and zero network.
+	res, err = source.Sync(ctx, source.SyncOptions{
+		Root: root, URL: "/nonexistent/origin.git", Ref: signedSHA, Signed: true, AllowedSignersFile: allowedPath,
+	})
+	if err != nil {
+		t.Fatalf("signed locked commit with signers failed: %v", err)
+	}
+	if !res.Skipped || res.SHA != signedSHA {
+		t.Fatalf("signed locked commit = %+v, want skipped=true sha=%q", res, signedSHA)
+	}
+}
+
+func TestSyncLockSerializesSyncAndRead(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sources", "infra")
+	ctx := context.Background()
+
+	// Two shared read locks coexist concurrently.
+	r1, err := source.LockRead(ctx, root)
+	if err != nil {
+		t.Fatalf("LockRead 1: %v", err)
+	}
+	r2, err := source.LockRead(ctx, root)
+	if err != nil {
+		r1()
+		t.Fatalf("LockRead 2: %v", err)
+	}
+
+	// Exclusive sync lock blocks while readers hold the lock and honors ctx cancellation.
+	waitCtx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer cancel()
+	if _, err := source.LockSync(waitCtx, root); !errors.Is(err, context.DeadlineExceeded) {
+		r1()
+		r2()
+		t.Fatalf("LockSync while read-locked = %v, want DeadlineExceeded", err)
+	}
+	r1()
+	r2()
+
+	// Once readers release, LockSync succeeds and blocks LockRead until released.
+	w1, err := source.LockSync(ctx, root)
+	if err != nil {
+		t.Fatalf("LockSync: %v", err)
+	}
+	readCtx, readCancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer readCancel()
+	if _, err := source.LockRead(readCtx, root); !errors.Is(err, context.DeadlineExceeded) {
+		w1()
+		t.Fatalf("LockRead while sync-locked = %v, want DeadlineExceeded", err)
+	}
+	w1()
+
+	r3, err := source.LockRead(ctx, root)
+	if err != nil {
+		t.Fatalf("LockRead after sync release: %v", err)
+	}
+	r3()
 }
 
 func TestSyncSignedRefRefusesUnsigned(t *testing.T) {
