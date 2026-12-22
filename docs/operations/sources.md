@@ -18,7 +18,7 @@ across both; only how the tree arrives and stays fresh differs.
 
 | Kind | Register | Freshness |
 |---|---|---|
-| `git` | `exocomp source add <name> --url git@forge:org/repo.git --ref main` | Auto-synced, pinned to a ref a gated run advances; generates a sealed deploy key |
+| `git` | `exocomp source add <name> --url git@forge:org/repo.git [--ref <ref>]` | Auto-synced before runs by default (`--auto-sync=false` opts out); omitted `--ref` tracks remote `HEAD`. Generates a sealed deploy key |
 | `path` | `exocomp source add <name> --path <dir>` | A tree already on the box: an absolute path, or a path relative to the data volume. Read-only by default; `--writable` grants the run a read+write working directory |
 
 `--path` takes one argument. An absolute path is used as-is; a relative path resolves
@@ -44,6 +44,36 @@ it strictly (`UserKnownHostsFile` + `StrictHostKeyChecking=yes`), so a changed o
 key fails the sync instead of being trusted on first contact. A forge not yet
 recorded stays trust-on-first-use — record its key (`host onboard`, or `ssh-keyscan` into
 the store) so the next sync pins it.
+
+## Pre-run auto-sync
+
+Git sources default to `auto_sync=on`; path sources never sync and refuse `auto_sync=on`.
+Toggle a git source with `exocomp source auto-sync <name> <on|off>`, `PUT /api/v1/sources/{name}/auto-sync`,
+or the **Auto-sync** card on `/sources/{name}`.
+
+- **Empty `ref`**: resolves the remote's default branch (`refs/remotes/origin/HEAD`) and
+  keeps `ref` empty so future syncs follow default-branch changes.
+- **Branch or tag**: fetches and resolves branches against `refs/remotes/origin/<branch>`
+  (avoiding stale local branches) and tags against `refs/tags/<tag>`.
+- **Commit SHA**: when a cloned checkout's `HEAD` already matches the locked commit SHA,
+  sync performs zero network calls. For `--signed` sources it still verifies the signature
+  locally (fail-closed, exocomp-owned `allowed_signers` only); if the working tree is dirty
+  it runs local `reset --hard` and `clean -fdx`.
+- **Failure posture**: a pre-run sync error fails the job closed before reading inventories,
+  venvs, collections, hooks, or playbooks.
+- **Concurrency**: syncs take an exclusive advisory `flock` beside the checkout; runs
+  (including queued hook jobs) take a shared lock for the duration of execution
+  (`runWithHooks`, `sourcePlaybook`, `bootstrap`, and `handoff` release their lock right
+  after `hooks.Resolve` / classification so `--wait` never deadlocks the daemon).
+  `exocomp source sync`, `exocomp run`, `playbook run --source`, `bootstrap run --source`,
+  and `handoff run --source` wait if another run or sync on the same git source currently
+  holds the lock, and stop waiting on Ctrl-C / context cancellation.
+- **Hooked and daemon-queued runs**: when a git source has `auto_sync=on`, `exocomp run`,
+  local `playbook run --source`, `bootstrap run --source`, and `handoff run --source` sync before
+  checking `.exocomp/hooks.yml` so hook definitions stay current, and the daemon re-syncs
+  when claiming a queued play job that names the source. On a moving branch, hooks (or CLI
+  classification) and the play step can therefore see different commits; pin a commit SHA
+  with `--ref` when both phases must run against the same commit.
 
 **Keep a source tree outside the data dir.** A run's tree is granted read (read-only
 sources) or read+write (`--writable` sources) into the sandbox, while the data dir —
