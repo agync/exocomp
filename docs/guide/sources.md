@@ -16,9 +16,20 @@ Register a Git repository with `exocomp source add`:
 
 ```bash
 exocomp source add homelab \
-  --url git@github.com:example/homelab.git \
-  --ref main
+  --url git@github.com:example/homelab.git
 ```
+
+Omit `--ref` to track the remote's default branch (`origin/HEAD`), or pass a branch, tag, or
+commit SHA with `--ref`. Git sources enable pre-run auto-sync by default; toggle it per source
+with:
+
+```bash
+exocomp source auto-sync homelab off
+```
+
+When a git source is locked to a commit SHA and the checkout's clean `HEAD` already matches,
+sync skips the network (local signature verification still runs for `--signed` sources, and a
+dirty working tree is reset and cleaned locally).
 
 Or register a local path source:
 
@@ -33,11 +44,11 @@ exocomp source list
 ```
 
 ```
-NAME     KIND  REF    LAST SYNC            TRUST
-homelab  git   main   2026-10-11 22:30:00  trusted
+NAME     KIND  REF      LAST SYNC            TRUST
+homelab  git   default  2026-10-11 22:30:00  trusted
 ```
 
-In the Web UI, the sources list shows synchronization health, branch tracking, and active execution cards. Git sources can be synchronized from the CLI with `exocomp source sync <name>` or via the **Sync now** button in the Web UI:
+In the Web UI, the sources list shows synchronization health, branch tracking, and active execution cards. Git sources can be synchronized from the CLI with `exocomp source sync <name>` or via the **Sync now** button in the Web UI, and pre-run auto-sync can be toggled on the source detail page:
 
 <p><img src="../design/assets/web/1c-sources.webp" alt="Sources list view"></p>
 

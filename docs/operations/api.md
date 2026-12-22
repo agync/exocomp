@@ -337,9 +337,10 @@ its own poll.
 ## Sources, secrets and run-secrets (`operator`)
 
 ```
-POST   /api/v1/sources                          # {name, path | url, ref, writable, signed, allowed_signers} -> source.added
+POST   /api/v1/sources                          # {name, path | url, ref?, writable, signed, allowed_signers, auto_sync?} -> source.added
 DELETE /api/v1/sources/{name}                   # -> source.removed {name, caches_removed}
 POST   /api/v1/sources/{name}/sync              # {ref?}; clone/fetch inline -> source.synced {name, ref, sha}
+PUT    /api/v1/sources/{name}/auto-sync         # {auto_sync}; git only -> source.get
 PUT    /api/v1/sources/{name}/egress            # {ports}; [] clears -> source.get
 PUT    /api/v1/sources/{name}/run-secrets       # {binding}; "" clears -> source.get
 POST   /api/v1/secrets                          # {name, kind, value | generate, expires_at} -> secret.sealed

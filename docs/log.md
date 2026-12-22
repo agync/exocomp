@@ -6,6 +6,15 @@ fixes belong to the project's release notes, not here.
 
 Newest first.
 
+## 2026-12-21
+
+- **Sources, API, and CLI docs updated for git source auto-sync and default-branch tracking.**
+  [Sources guide](guide/sources.md), [Sources operations](operations/sources.md#pre-run-auto-sync),
+  [the API reference](operations/api.md), and [the CLI reference](reference/cli.md) now document
+  omitted `--ref` tracking `origin/HEAD`, remote-tracking branch sync, commit-SHA skip behavior
+  (including local signature verification and dirty-tree reset/clean), advisory flock locking,
+  hooked-run double-sync semantics, and the per-source `auto_sync` toggle across CLI, API, and Web UI.
+
 ## 2026-11-28
 
 - **Release signing, SLSA provenance, and pre-stage `exocomp upgrade` verification.**
