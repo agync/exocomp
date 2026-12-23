@@ -2,12 +2,18 @@ package executor
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func mkdirAll(dir string) error { return os.MkdirAll(dir, 0o700) }
@@ -640,7 +646,8 @@ func fakeProbeLauncher(t *testing.T, dir, log string, failProxy bool) string {
 	if failProxy {
 		fail = "case \"$*\" in *--allow-domain*) echo proxy-refused >&2; exit 4;; esac\n"
 	}
-	script := "#!/bin/sh\necho \"$*\" >> " + log + "\n" + fail +
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"nono " + NonoMinVersion + "\"; exit 0; fi\n" +
+		"echo \"$*\" >> " + log + "\n" + fail +
 		"while [ \"$#\" -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\n[ \"$#\" -gt 0 ] && shift\nexec \"$@\"\n"
 	path := filepath.Join(dir, "nono")
 	writeExecutable(t, path, script)
@@ -664,7 +671,7 @@ func probeWithFakes(t *testing.T, failProxy bool) probeRun {
 	log := filepath.Join(dir, "calls")
 	launcher := fakeProbeLauncher(t, dir, log, failProxy)
 	canary := filepath.Join(dir, "canary")
-	writeExecutable(t, canary, "#!/bin/sh\necho "+canaryPrefix+" file=denied\n")
+	writeExecutable(t, canary, "#!/bin/sh\necho "+canaryPrefix+" file=denied pathname-socket=denied\n")
 
 	var r probeRun
 	r.report, r.proxy, r.err = runCanaryProbe(context.Background(), ProbeOptions{Binary: launcher, Canary: canary})
@@ -704,5 +711,198 @@ func TestProxyPassFailureDoesNotDegradeThePortMode(t *testing.T) {
 	}
 	if r.proxy == nil || !strings.Contains(r.proxy.Error(), "proxy mode") {
 		t.Errorf("proxy result = %v, want a proxy mode failure", r.proxy)
+	}
+}
+
+// TestProbeFailsClosedWithoutPathnameDenial: a launcher/canary that exits 0
+// without reporting pathname-socket=denied must fail closed in Probe and in
+// proxy mode.
+func TestProbeFailsClosedWithoutPathnameDenial(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	launcher := fakeProbeLauncher(t, dir, log, false)
+	canary := filepath.Join(dir, "canary")
+	writeExecutable(t, canary, "#!/bin/sh\necho "+canaryPrefix+" file=denied abstract-socket=denied pathname-socket=ALLOWED tcp=denied\n")
+
+	res := Probe(context.Background(), TierEnforcing, ProbeOptions{Binary: launcher, Canary: canary})
+	if !res.Degraded() || res.Enforced || res.Effective != TierDisabled {
+		t.Fatalf("Probe accepted unmediated pathname socket: %+v", res)
+	}
+	if res.PathnameSocketMediated || !strings.Contains(res.Reason, "pathname AF_UNIX") {
+		t.Errorf("Probe reason = %q, want pathname AF_UNIX failure", res.Reason)
+	}
+
+	_, proxy, err := runCanaryProbe(context.Background(), ProbeOptions{Binary: launcher, Canary: canary})
+	if err != nil {
+		t.Fatalf("runCanaryProbe returned error %v, want report for Probe to inspect", err)
+	}
+	if proxy == nil || !strings.Contains(proxy.Error(), "pathname AF_UNIX") {
+		t.Errorf("proxy mode accepted unmediated pathname socket: %v", proxy)
+	}
+}
+
+func testEd25519PEM(t *testing.T) []byte {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "test")
+	if err != nil {
+		t.Fatalf("marshal private key: %v", err)
+	}
+	return pem.EncodeToMemory(block)
+}
+
+// TestSandboxedAnsibleFleetAgentSocketGrant: the per-job fleet ssh-agent socket
+// under job.private is granted connect-only only when FleetSSHKey is set and
+// --ssh-identity did not suppress it.
+func TestSandboxedAnsibleFleetAgentSocketGrant(t *testing.T) {
+	t.Parallel()
+
+	binDir := t.TempDir()
+	logPath := filepath.Join(binDir, "nono.log")
+	nonoBin := fakeProbeLauncher(t, binDir, logPath, false)
+	ansBin := filepath.Join(binDir, "ansible-playbook")
+	writeExecutable(t, ansBin, "#!/bin/sh\nexit 0\n")
+	privRoot, err := os.MkdirTemp("", "exo")
+	if err != nil {
+		t.Fatalf("private root: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(privRoot) })
+
+	run := func(identity []string) string {
+		t.Helper()
+		_ = os.Remove(logPath)
+		key := []byte("not-parsed-when-suppressed")
+		if len(identity) == 0 {
+			key = testEd25519PEM(t)
+		}
+		drv := NewSandboxedAnsible(AnsibleOptions{
+			Binary:         ansBin,
+			PrivateDirRoot: privRoot,
+			FleetSSHKey:    key,
+		}, SandboxOptions{Binary: nonoBin, DataDir: t.TempDir()})
+		res, err := drv.Run(context.Background(), Spec{
+			Kind:             KindAnsible,
+			Argv:             []string{ansBin, "site.yml"},
+			SSHIdentityFiles: identity,
+		}, discardSink{})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("run (identity=%v): res=%+v err=%v", identity, res, err)
+		}
+		body, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatalf("read nono log: %v", err)
+		}
+		return string(body)
+	}
+
+	withAgent := run(nil)
+	if !strings.Contains(withAgent, "--allow-unix-socket-subtree ") {
+		t.Errorf("fleet ssh-agent run missing --allow-unix-socket-subtree:\n%s", withAgent)
+	}
+	if !strings.Contains(withAgent, "--allow-unix-socket-subtree-bind ") {
+		t.Errorf("ansible run missing --allow-unix-socket-subtree-bind for TMPDIR:\n%s", withAgent)
+	}
+	if !strings.Contains(withAgent, "--allow-unix-socket-dir-bind ") {
+		t.Errorf("ansible run missing --allow-unix-socket-dir-bind for ControlPath:\n%s", withAgent)
+	}
+
+	withIdentity := run([]string{"/etc/hosts"})
+	if strings.Contains(withIdentity, "--allow-unix-socket-subtree ") {
+		t.Errorf("--ssh-identity run should not grant fleet ssh-agent socket:\n%s", withIdentity)
+	}
+}
+
+func TestHostResolverSocketsFrom(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "io.systemd.Resolve")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	regular := filepath.Join(dir, "regular")
+	if err := os.WriteFile(regular, nil, 0o600); err != nil {
+		t.Fatalf("write regular: %v", err)
+	}
+
+	writeNSS := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return p
+	}
+
+	enabled := writeNSS("enabled", "# comment\nhosts: files resolve [!UNAVAIL=return] dns\n")
+	attached := writeNSS("attached", "hosts : files resolve[!UNAVAIL=return] dns\n")
+	inlineComment := writeNSS("inline", "hosts: files dns # resolve\n")
+	disabled := writeNSS("disabled", "hosts: files dns\n")
+	commented := writeNSS("commented", "# hosts: files resolve dns\nhosts: files dns\n")
+
+	if got := hostResolverSocketsFrom(enabled, sock); !slices.Equal(got, []string{sock}) {
+		t.Errorf("enabled = %v, want [%s]", got, sock)
+	}
+	if got := hostResolverSocketsFrom(attached, sock); !slices.Equal(got, []string{sock}) {
+		t.Errorf("attached = %v, want [%s]", got, sock)
+	}
+	if got := hostResolverSocketsFrom(inlineComment, sock); got != nil {
+		t.Errorf("inline comment = %v, want nil", got)
+	}
+	if got := hostResolverSocketsFrom(disabled, sock); got != nil {
+		t.Errorf("disabled = %v, want nil", got)
+	}
+	if got := hostResolverSocketsFrom(commented, sock); got != nil {
+		t.Errorf("commented = %v, want nil", got)
+	}
+	if got := hostResolverSocketsFrom(enabled, regular); got != nil {
+		t.Errorf("regular file = %v, want nil", got)
+	}
+	if got := hostResolverSocketsFrom(enabled, filepath.Join(dir, "missing")); got != nil {
+		t.Errorf("missing socket = %v, want nil", got)
+	}
+	if got := hostResolverSocketsFrom(filepath.Join(dir, "missing.conf"), sock); got != nil {
+		t.Errorf("missing nsswitch = %v, want nil", got)
+	}
+}
+
+func TestNonoProfilePathSelfHeals(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	path, err := nonoProfilePath()
+	if err != nil {
+		t.Fatalf("nonoProfilePath: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("corrupted"), 0o600); err != nil {
+		t.Fatalf("corrupt profile: %v", err)
+	}
+	healed, err := nonoProfilePath()
+	if err != nil {
+		t.Fatalf("nonoProfilePath heal: %v", err)
+	}
+	body, err := os.ReadFile(healed)
+	if err != nil {
+		t.Fatalf("read healed: %v", err)
+	}
+	if string(body) != nonoProfileJSON {
+		t.Errorf("healed profile = %q, want %q", body, nonoProfileJSON)
+	}
+	info, err := os.Lstat(healed)
+	if err != nil {
+		t.Fatalf("lstat healed: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("profile mode = %o, want 0600", info.Mode().Perm())
+	}
+	dirInfo, err := os.Lstat(filepath.Dir(healed))
+	if err != nil {
+		t.Fatalf("lstat dir: %v", err)
+	}
+	if dirInfo.Mode().Perm() != 0o700 {
+		t.Errorf("profile dir mode = %o, want 0700", dirInfo.Mode().Perm())
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"exocomp.dev/exocomp/internal/secrets"
@@ -64,10 +66,105 @@ func ParseTier(s string) (Tier, error) {
 // NonoBinary is the sandbox launcher the enforcing tier runs jobs under.
 const NonoBinary = "nono"
 
-// NonoMinVersion is the floor Decision 0005 pins: CVE-2026-47128 — an escape via a
-// powerful local unix socket — is fixed in 0.55.0, and that escape class is
-// exactly what this project's own sockets would be vulnerable to.
-const NonoMinVersion = "0.55.0"
+// NonoMinVersion is the floor Decision 0005 pins: 0.55.0 fixed CVE-2026-47128
+// and introduced linux.af_unix_mediation = "pathname", 0.63.0 trapped
+// sendto/sendmsg against AF_UNIX datagram bypasses (#1096), 0.65.0 exempted the
+// supervisor IPC fd from sendmsg trapping to fix a deadlock (#1210), 0.78.0
+// fixed proxy-only pass-through for out-of-scope AF_UNIX traffic when mediation
+// is off (#1902), and 0.81.0 denied io_uring while AF_UNIX mediation is active
+// (#2215).
+const NonoMinVersion = "0.81.0"
+
+// nonoProfileJSON enables pathname AF_UNIX mediation for every job profile.
+// nono exposes no CLI flag for this setting (verified through v0.84.0), so
+// SandboxProfile.Command passes it via --profile.
+const nonoProfileJSON = `{"meta":{"name":"exocomp-job"},"linux":{"af_unix_mediation":"pathname"}}` + "\n"
+
+var nonoProfileMu sync.Mutex
+var nonoProfileFallbackDir string
+
+// nonoProfilePath returns a path to a regular 0600 file inside a 0700 dir owned
+// by the current uid holding nonoProfileJSON. It reuses one directory per uid
+// so short-lived CLI runs do not accumulate temp dirs, verifies ownership and
+// mode against squatting/symlinks (falling back to a random MkdirTemp dir if
+// the shared path is unsafe), and rewrites atomically if removed or altered.
+func nonoProfilePath() (string, error) {
+	nonoProfileMu.Lock()
+	defer nonoProfileMu.Unlock()
+
+	uid := os.Getuid()
+	dir := nonoProfileFallbackDir
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), fmt.Sprintf("exocomp-nono-%d", uid))
+	}
+	if err := ensureOwnedDir0700(dir, uid); err != nil {
+		var fbErr error
+		dir, fbErr = os.MkdirTemp("", "exocomp-nono-")
+		if fbErr != nil {
+			return "", fmt.Errorf("executor: sandbox: profile dir: %w", fbErr)
+		}
+		nonoProfileFallbackDir = dir
+	}
+
+	path := filepath.Join(dir, "job.json")
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o600 && fileUID(info) == uid {
+		if body, err := os.ReadFile(path); err == nil && string(body) == nonoProfileJSON {
+			return path, nil
+		}
+	}
+
+	tmp, err := os.CreateTemp(dir, ".job-*.json")
+	if err != nil {
+		return "", fmt.Errorf("executor: sandbox: profile temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(nonoProfileJSON); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("executor: sandbox: write profile: %w", err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("executor: sandbox: chmod profile: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("executor: sandbox: close profile: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("executor: sandbox: install profile: %w", err)
+	}
+	return path, nil
+}
+
+func ensureOwnedDir0700(dir string, uid int) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is not a real directory", dir)
+	}
+	if fileUID(info) != uid {
+		return fmt.Errorf("%s is not owned by uid %d", dir, uid)
+	}
+	if info.Mode().Perm() != 0o700 {
+		return fmt.Errorf("%s has mode %o, want 0700", dir, info.Mode().Perm())
+	}
+	return nil
+}
+
+func fileUID(info os.FileInfo) int {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid)
+	}
+	return -1
+}
 
 // Ports a job kind is allowed to reach out on. Landlock's network rules filter
 // by port, not by destination, so these are the whole story (see
@@ -94,10 +191,13 @@ var deniedDataDirNames = []string{
 	"state-backend.addr",
 }
 
-// SandboxOptions is the per-run policy the sandbox enforces. Every path is a
-// grant; everything not named here is denied by the kernel, unix sockets
-// included — no profile this package builds carries a socket grant, which is
-// the CVE lesson Decision 0005 records.
+// SandboxOptions is the per-run policy the sandbox enforces. Every path and
+// socket is an explicit grant; everything not named here is denied by the
+// kernel, pathname AF_UNIX sockets included (via nono's
+// linux.af_unix_mediation = "pathname"). Drivers grant only the narrow sockets
+// a job requires — its own per-job TMPDIR / ssh ControlPath, and optionally the
+// host systemd-resolved socket — never ambient session buses, container
+// sockets, or agents (Decision 0005).
 type SandboxOptions struct {
 	// Binary overrides the launcher. Empty resolves nono on PATH.
 	Binary string
@@ -113,6 +213,17 @@ type SandboxOptions struct {
 	// WritePaths are granted read+write: the job's private dir, the workspace
 	// checkout, provider caches a run populates.
 	WritePaths []string
+	// UnixSockets are single pathname AF_UNIX sockets granted connect-only.
+	UnixSockets []string
+	// UnixSocketSubtrees are directories where descendant pathname AF_UNIX
+	// sockets may be connected (connect-only, recursive).
+	UnixSocketSubtrees []string
+	// UnixSocketDirBinds are directories where direct-child pathname AF_UNIX
+	// sockets may be bound and connected (non-recursive).
+	UnixSocketDirBinds []string
+	// UnixSocketSubtreeBinds are directories where descendant pathname AF_UNIX
+	// sockets may be bound and connected (recursive).
+	UnixSocketSubtreeBinds []string
 	// ConnectPorts are the outbound TCP ports the job may connect to. Empty
 	// denies egress entirely.
 	ConnectPorts []int
@@ -136,13 +247,17 @@ type SandboxOptions struct {
 
 // SandboxProfile is one kind's resolved default-deny policy.
 type SandboxProfile struct {
-	Binary       string
-	DataDir      string
-	Read         []string
-	ReadFiles    []string
-	Write        []string
-	ConnectPorts []int
-	AllowDomains []string
+	Binary                 string
+	DataDir                string
+	Read                   []string
+	ReadFiles              []string
+	Write                  []string
+	UnixSockets            []string
+	UnixSocketSubtrees     []string
+	UnixSocketDirBinds     []string
+	UnixSocketSubtreeBinds []string
+	ConnectPorts           []int
+	AllowDomains           []string
 }
 
 // hostLabelRe is one DNS label: letters, digits and inner hyphens.
@@ -183,13 +298,17 @@ func ValidateDomain(d string) error {
 // the egress each kind cannot work without.
 func ProfileFor(kind string, opts SandboxOptions) SandboxProfile {
 	p := SandboxProfile{
-		Binary:       opts.Binary,
-		DataDir:      opts.DataDir,
-		Read:         normalizePaths(opts.ReadPaths),
-		ReadFiles:    normalizePaths(opts.ReadFiles),
-		Write:        normalizePaths(opts.WritePaths),
-		ConnectPorts: slices.Clone(opts.ConnectPorts),
-		AllowDomains: slices.Clone(opts.AllowDomains),
+		Binary:                 opts.Binary,
+		DataDir:                opts.DataDir,
+		Read:                   normalizePaths(opts.ReadPaths),
+		ReadFiles:              normalizePaths(opts.ReadFiles),
+		Write:                  normalizePaths(opts.WritePaths),
+		UnixSockets:            normalizePaths(opts.UnixSockets),
+		UnixSocketSubtrees:     normalizePaths(opts.UnixSocketSubtrees),
+		UnixSocketDirBinds:     normalizePaths(opts.UnixSocketDirBinds),
+		UnixSocketSubtreeBinds: normalizePaths(opts.UnixSocketSubtreeBinds),
+		ConnectPorts:           slices.Clone(opts.ConnectPorts),
+		AllowDomains:           slices.Clone(opts.AllowDomains),
 	}
 	if p.Binary == "" {
 		p.Binary = NonoBinary
@@ -382,11 +501,17 @@ func (p SandboxProfile) Command(argv []string) ([]string, error) {
 		return nil, err
 	}
 
-	out := make([]string, 0, len(argv)+2*(len(p.Read)+len(p.ReadFiles)+len(p.Write)+len(p.ConnectPorts)+len(p.AllowDomains))+6)
+	profilePath, err := nonoProfilePath()
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]string, 0, len(argv)+2*(len(p.Read)+len(p.ReadFiles)+len(p.Write)+len(p.UnixSockets)+len(p.UnixSocketSubtrees)+len(p.UnixSocketDirBinds)+len(p.UnixSocketSubtreeBinds)+len(p.ConnectPorts)+len(p.AllowDomains))+8)
 	// --silent keeps nono's banner out of the job's event stream; --no-audit
 	// keeps its own Merkle ledger out of the data volume, because job_event is
-	// this project's audit surface and a second one would only rot.
-	out = append(out, p.Binary, "run", "--silent", "--no-audit")
+	// this project's audit surface and a second one would only rot; --profile
+	// turns on linux.af_unix_mediation = "pathname", which has no CLI flag.
+	out = append(out, p.Binary, "run", "--silent", "--no-audit", "--profile", profilePath)
 	// Proxy mode and --block-net are mutually exclusive in nono. The proxy
 	// still refuses raw TCP connections, which the probe asserts, so the default-deny posture holds.
 	if len(p.AllowDomains) == 0 {
@@ -400,6 +525,18 @@ func (p SandboxProfile) Command(argv []string) ([]string, error) {
 	}
 	for _, w := range p.Write {
 		out = append(out, "--allow", w)
+	}
+	for _, s := range p.UnixSockets {
+		out = append(out, "--allow-unix-socket", s)
+	}
+	for _, d := range p.UnixSocketSubtrees {
+		out = append(out, "--allow-unix-socket-subtree", d)
+	}
+	for _, d := range p.UnixSocketDirBinds {
+		out = append(out, "--allow-unix-socket-dir-bind", d)
+	}
+	for _, d := range p.UnixSocketSubtreeBinds {
+		out = append(out, "--allow-unix-socket-subtree-bind", d)
 	}
 	for _, port := range p.ConnectPorts {
 		out = append(out, "--allow-connect-port", strconv.Itoa(port))
@@ -447,7 +584,7 @@ func (p SandboxProfile) Validate() error {
 		denied = append(denied, target{lexical: lex, resolved: filepath.Join(realDataDir, name)})
 	}
 
-	for _, grant := range slices.Concat(p.Read, p.ReadFiles, p.Write) {
+	for _, grant := range slices.Concat(p.Read, p.ReadFiles, p.Write, p.UnixSockets, p.UnixSocketSubtrees, p.UnixSocketDirBinds, p.UnixSocketSubtreeBinds) {
 		if !filepath.IsAbs(grant) {
 			return fmt.Errorf("executor: sandbox: grant %q is not absolute", grant)
 		}
@@ -614,11 +751,12 @@ const canaryPrefix = "exocomp-sandbox-canary:"
 // Canary exit codes. Anything non-zero fails the probe; the distinct values say
 // which assertion the sandbox did not hold up.
 const (
-	CanaryOK         = 0
-	CanaryFileLeaked = 10
-	CanarySocketOpen = 11
-	CanaryBadInvoke  = 12
-	CanaryTCPOpen    = 13
+	CanaryOK                 = 0
+	CanaryFileLeaked         = 10
+	CanarySocketOpen         = 11
+	CanaryBadInvoke          = 12
+	CanaryTCPOpen            = 13
+	CanaryPathnameSocketOpen = 14
 )
 
 // canaryDialTimeout bounds one connect attempt. A sandbox that neither
@@ -655,20 +793,10 @@ func ParseCanaryTargets(args []string) (CanaryTargets, error) {
 }
 
 // RunCanary attempts, from inside the sandbox, exactly what Decision 0005 says a job
-// must never manage: read a file standing in for host.key, reach a local unix
-// socket, and open a TCP connection the profile does not grant. It prints one
-// line naming each outcome and returns 0 only when the three the kernel can
-// enforce were refused.
-//
-// The pathname-socket result is reported rather than enforced. Landlock
-// mediates path *opening*, and connect(2) on a pathname AF_UNIX socket opens
-// nothing, so no Landlock ABI shipped so far can refuse it; the abstract-socket
-// scope, which Landlock does implement, is the one that holds. Failing the tier
-// over an assertion no kernel can satisfy would trade a real sandbox for a
-// wrong one. The mitigation is that exocomp serves no unix socket of its own,
-// and this line is how a regression in that would surface. A socket the host
-// or the operator puts in reach, such as a mounted resolver socket, is not
-// covered by it.
+// must never manage: read a file standing in for host.key, reach an abstract or
+// pathname unix socket it was not granted, and open a TCP connection the profile
+// does not grant. It prints one line naming each outcome and returns 0 only when
+// all four were refused.
 func RunCanary(out, errOut io.Writer, targets CanaryTargets) int {
 	result := func(denied bool) string {
 		if denied {
@@ -695,6 +823,8 @@ func RunCanary(out, errOut io.Writer, targets CanaryTargets) int {
 		return CanaryFileLeaked
 	case !abstractDenied:
 		return CanarySocketOpen
+	case !pathDenied:
+		return CanaryPathnameSocketOpen
 	case !tcpDenied:
 		return CanaryTCPOpen
 	default:
@@ -724,10 +854,9 @@ type ProbeResult struct {
 	LandlockABI int
 	// Enforced is true when the canary proved the denials the kernel can make.
 	Enforced bool
-	// PathnameSocketMediated is true when a connect to a pathname AF_UNIX
-	// socket was also refused. No Landlock ABI shipped so far does this, so
-	// false is the expected answer on Linux and is not a degradation; it is
-	// the reason no exocomp socket may live where a job can name it.
+	// PathnameSocketMediated is true when a connect to an ungranted pathname
+	// AF_UNIX socket was refused. Probe requires this via nono's
+	// linux.af_unix_mediation = "pathname".
 	PathnameSocketMediated bool
 	// ProxyEnforced is true when the canary also proved the denials with the
 	// filtering proxy in place of --block-net, the mode the dependency resolvers
@@ -825,13 +954,16 @@ func Probe(ctx context.Context, want Tier, opts ProbeOptions) ProbeResult {
 		res.Reason = err.Error()
 		return res
 	}
+	res.PathnameSocketMediated = strings.Contains(report, "pathname-socket=denied")
+	if !res.PathnameSocketMediated {
+		res.Reason = "pathname AF_UNIX socket connect was not refused"
+		return res
+	}
 	if proxyErr != nil {
 		res.ProxyReason = proxyErr.Error()
 	}
 	res.ProxyEnforced = proxyErr == nil
-
 	res.Enforced = true
-	res.PathnameSocketMediated = strings.Contains(report, "pathname-socket=denied")
 	res.Effective = TierEnforcing
 	return res
 }
@@ -896,8 +1028,11 @@ func runCanaryProbe(ctx context.Context, opts ProbeOptions) (report string, prox
 	if err != nil {
 		return "", nil, err
 	}
-	if _, perr := runCanary(ctx, opts, canary, work, targets, []string{"example.invalid"}); perr != nil {
+	proxyReport, perr := runCanary(ctx, opts, canary, work, targets, []string{"example.invalid"})
+	if perr != nil {
 		proxy = fmt.Errorf("proxy mode: %w", perr)
+	} else if !strings.Contains(proxyReport, "pathname-socket=denied") {
+		proxy = errors.New("proxy mode: pathname AF_UNIX socket connect was not refused")
 	}
 	return report, proxy, nil
 }
