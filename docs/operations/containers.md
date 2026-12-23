@@ -285,10 +285,12 @@ Raw UDP stays blocked. This is verified on Fedora with SELinux enforcing, where 
 directory mount needs no relabel and the file mount takes `:z`.
 `podman exec exocomp getent hosts <fqdn>` checks the mounts and the configuration.
 
-The socket is the cost. Landlock does not mediate a connect to a pathname unix socket, so
-every sandboxed job can then reach the host's resolver, which
-[the threat model](../security/threat-model.md) records. Where that is not acceptable, give
-the inventory an `ansible_host` that is an address.
+When configured this way, ansible and tofu jobs are granted connect-only access to
+`/run/systemd/resolve/io.systemd.Resolve` (not the monitor socket or any other pathname
+socket), which [the threat model](../security/threat-model.md) records as an accepted
+residual. Every other pathname unix socket stays denied under `af_unix_mediation: "pathname"`.
+Where even resolver access is not acceptable, give the inventory an `ansible_host` that is
+an address.
 
 ## Ping checks
 

@@ -52,11 +52,18 @@ nono's filtering proxy instead of a port grant, because `uv` does not resolve na
 through the system resolver. See [job sandboxing](../guide/sandbox.md#egress).
 
 Amended 2026-10-21: a container that mounts the host resolver's socket for name resolution
-puts a pathname socket where a job can name it, so the placement argument below does not
-hold for that socket. See [containers](../operations/containers.md#resolving-host-names-under-the-sandbox)
+puts a pathname socket where a job can name it. Under `linux.af_unix_mediation: "pathname"`
+only `/run/systemd/resolve/io.systemd.Resolve` (connect-only) is granted, and only to
+ansible and tofu runs when `/etc/nsswitch.conf` enables `resolve` and that socket exists.
+See [containers](../operations/containers.md#resolving-host-names-under-the-sandbox)
 and the [threat model](../security/threat-model.md).
 
-Version floor **≥ 0.55.0**, sha256-pinned like restic.
+Amended 2026-12-23: every job profile enables `linux.af_unix_mediation: "pathname"` via
+`--profile` (nono has no CLI flag for it), making pathname `AF_UNIX` sockets default-deny
+through seccomp user notification. Version floor raised to **≥ 0.81.0**, sha256-pinned like
+restic (0.55.0 introduced pathname mediation; 0.63.0 #1096 trapped datagram `sendto`/
+`sendmsg`; 0.65.0 #1210 fixed the IPC-fd deadlock; 0.78.0 #1902 fixed proxy-only pass-through
+when off; 0.81.0 #2215 denied `io_uring` while mediation is active).
 
 ## Consequences
 
@@ -68,20 +75,23 @@ Version floor **≥ 0.55.0**, sha256-pinned like restic.
   environment versioning and hard per-job resource caps. It stays deferred.
 - **The CVE lesson is the load-bearing part.** nono's CVE-2026-47128 was an escape via the
   user systemd D-Bus socket, fixed in 0.55.0. The escape class generalizes to *"a sandboxed
-  process reaches a powerful local unix socket."* Exocomp ships such sockets itself, so job
-  profiles grant no socket, and `exocomp doctor` **asserts** the denial rather than assuming
-  it — it attempts socket connects from inside a probe sandbox and expects failure.
-  container-selinux's socket confinement is treated as a second, independent enforcement of
-  the same rule.
+  process reaches a powerful local unix socket."* Every job profile turns on nono's
+  `linux.af_unix_mediation: "pathname"` so ungranted pathname `AF_UNIX` sockets are
+  default-deny via seccomp user notification (Landlock ABI 9 also added
+  `LANDLOCK_ACCESS_FS_RESOLVE_UNIX`, which nono does not yet enforce). Jobs receive only the
+  sockets they need: ansible gets its per-job `TMPDIR` (subtree bind+connect), ssh
+  `ControlPath` (dir bind+connect), and its per-job fleet `ssh-agent` socket under
+  `job.private` (subtree connect-only, only when active); tofu gets its per-job `TMPDIR`
+  (dir bind+connect); both get `/run/systemd/resolve/io.systemd.Resolve` (connect-only)
+  when `nsswitch.conf` uses `resolve` and that socket exists. `exocomp doctor` **asserts** all four denials against
+  live targets — key read, abstract socket, pathname socket, and ungranted TCP — in both
+  port and proxy egress modes. container-selinux's socket confinement remains a second,
+  independent layer.
 
-  **The assertion found that half of it cannot hold.** Landlock mediates path *opening*,
-  and `connect(2)` on a pathname `AF_UNIX` socket opens nothing, so no Landlock ABI shipped
-  so far refuses one; abstract sockets, which Landlock scopes, are refused. The denial for
-  pathname sockets is therefore enforced by **placement, not policy**: exocomp ships no unix
-  socket for a job to name, its own surface is loopback TCP, and no podman socket is mounted
-  into the container. `doctor` prints the gap rather than implying a denial it cannot make.
-  Recorded in [log.md](../log.md); the requirement to assert instead of assume is what
-  surfaced it, and stands.
+  Known limit: nono resumes *allowed* pathname sockets through seccomp user notification, so
+  a multi-threaded process can race `sockaddr_un` on an allowed socket. *Denied* sockets are
+  not affected (`EACCES` is returned before the kernel runs the syscall), so grants stay
+  narrow. Recorded in [log.md](../log.md).
 - `doctor` probes the Landlock ABI (network rules need ABI v4+, kernel ≥ 6.7); under the
   `opportunistic` tier it degrades **loudly** to plain `disabled` with a warning on older
   kernels — never silently — while the default `enforcing` tier fails closed instead.

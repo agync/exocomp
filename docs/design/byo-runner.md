@@ -235,17 +235,13 @@ arbitrary host-user containers. Therefore:
 
 - The socket mount is **opt-in with the container tier**, off by default.
 - It is kept **off the DR path** and **away from job subprocesses** (nono denies jobs socket
-  access anyway — sandbox.go grants no socket; execution.md:107-109 confirms no podman socket
-  is mounted today).
-- Enabling it **materially lowers exocomp's own threat tier**, and should be treated and
-  documented as such. `exocomp doctor` asserts the socket is reachable *only* from the
-  container tier's build/run path and never from a job profile.
+  access anyway — `af_unix_mediation: "pathname"` defaults to deny for every ungranted
+  pathname `AF_UNIX` socket; execution.md confirms no podman socket is mounted today).
 
-This decision is *coupled* to the sandbox's only guarantee against local sockets: Landlock
-cannot refuse `connect(2)` on a pathname `AF_UNIX` socket (execution.md:103-112, Decision 0005:58-65),
-so the sandbox's socket denial holds **by placement** — exocomp mounts no podman socket today.
-Turning on the socket mount directly attacks that placement mitigation. The two decisions must
-be made together, not independently.
+Turning on the podman socket mount would still materially widen the daemon's own host
+authority, even though job sandboxes deny ungranted pathname sockets by policy (and
+seccomp resumes *allowed* sockets with a known multi-threaded race, so jobs must never be
+granted the socket).
 
 ---
 

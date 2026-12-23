@@ -193,12 +193,13 @@ keep host-level restriction a network-layer job. The grant also only means anyth
 the sandbox: a fleet degraded to the `disabled` tier enforces no egress port limit at all,
 so this declaration is inert there.
 
-**A pathname unix socket is not covered.** Landlock mediates path opening, and
-`connect(2)` on an `AF_UNIX` socket opens nothing, so no Landlock ABI shipped so far can
-refuse it — abstract sockets, which Landlock does scope, are refused. The mitigation is
-placement: exocomp's own surfaces are loopback TCP inside the data dir's recorded address,
-no exocomp unix socket exists for a job to reach, and no podman socket is mounted into the
-container. `exocomp doctor` prints this rather than implying a denial it cannot make.
+**Pathname unix sockets are default-deny.** Every job profile enables nono's
+`linux.af_unix_mediation: "pathname"` (floor ≥ 0.81.0), so `connect(2)` and `bind(2)` to
+ungranted pathname `AF_UNIX` sockets return `EACCES` alongside abstract sockets, and
+`exocomp doctor` asserts both against live probe sockets. Jobs receive only their per-job
+`TMPDIR`, ssh `ControlPath`, and (when active) fleet `ssh-agent` sockets plus, when
+`nsswitch.conf` enables `resolve`, `/run/systemd/resolve/io.systemd.Resolve` (connect-only).
+exocomp's own surfaces remain loopback TCP and no podman socket is mounted into the container.
 
 ### Extra ansible egress ports
 
