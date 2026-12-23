@@ -288,7 +288,9 @@ directory mount needs no relabel and the file mount takes `:z`.
 When configured this way, ansible and tofu jobs are granted connect-only access to
 `/run/systemd/resolve/io.systemd.Resolve` (not the monitor socket or any other pathname
 socket), which [the threat model](../security/threat-model.md) records as an accepted
-residual. Every other pathname unix socket stays denied under `af_unix_mediation: "pathname"`.
+residual. Every other host pathname unix socket stays denied under
+`af_unix_mediation: "pathname"` (ansible and tofu still receive their per-job sockets for
+multiprocessing, SSH control, fleet-agent, and provider communication).
 Where even resolver access is not acceptable, give the inventory an `ansible_host` that is
 an address.
 

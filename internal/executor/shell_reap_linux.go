@@ -19,8 +19,11 @@ func killGroupOnExit(pid int) {
 	}
 	for {
 		err := unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOWAIT, nil)
-		if !errors.Is(err, syscall.EINTR) {
+		if err == nil {
 			break
+		}
+		if !errors.Is(err, syscall.EINTR) {
+			return
 		}
 	}
 	_ = syscall.Kill(-pid, syscall.SIGKILL)

@@ -798,20 +798,34 @@ func TestSandboxedAnsibleFleetAgentSocketGrant(t *testing.T) {
 		return string(body)
 	}
 
+	flagArg := func(line, flag string) (string, bool) {
+		fields := strings.Fields(line)
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == flag {
+				return fields[i+1], true
+			}
+		}
+		return "", false
+	}
+	isJobSubdir := func(path, wantBase string) bool {
+		return strings.HasPrefix(path, privRoot+string(os.PathSeparator)+jobDirPrefix) &&
+			filepath.Base(path) == wantBase
+	}
+
 	withAgent := run(nil)
-	if !strings.Contains(withAgent, "--allow-unix-socket-subtree ") {
-		t.Errorf("fleet ssh-agent run missing --allow-unix-socket-subtree:\n%s", withAgent)
+	if got, ok := flagArg(withAgent, "--allow-unix-socket-subtree"); !ok || !isJobSubdir(got, "p") {
+		t.Errorf("fleet ssh-agent run --allow-unix-socket-subtree = %q (ok=%v), want <privRoot>/job-*/p:\n%s", got, ok, withAgent)
 	}
-	if !strings.Contains(withAgent, "--allow-unix-socket-subtree-bind ") {
-		t.Errorf("ansible run missing --allow-unix-socket-subtree-bind for TMPDIR:\n%s", withAgent)
+	if got, ok := flagArg(withAgent, "--allow-unix-socket-subtree-bind"); !ok || !isJobSubdir(got, "t") {
+		t.Errorf("ansible run --allow-unix-socket-subtree-bind = %q (ok=%v), want <privRoot>/job-*/t:\n%s", got, ok, withAgent)
 	}
-	if !strings.Contains(withAgent, "--allow-unix-socket-dir-bind ") {
-		t.Errorf("ansible run missing --allow-unix-socket-dir-bind for ControlPath:\n%s", withAgent)
+	if got, ok := flagArg(withAgent, "--allow-unix-socket-dir-bind"); !ok || !strings.HasPrefix(got, privRoot+string(os.PathSeparator)+jobDirPrefix) || !strings.HasSuffix(got, filepath.Join("h", ".ansible", "cp")) {
+		t.Errorf("ansible run --allow-unix-socket-dir-bind = %q (ok=%v), want <privRoot>/job-*/h/.ansible/cp:\n%s", got, ok, withAgent)
 	}
 
 	withIdentity := run([]string{"/etc/hosts"})
-	if strings.Contains(withIdentity, "--allow-unix-socket-subtree ") {
-		t.Errorf("--ssh-identity run should not grant fleet ssh-agent socket:\n%s", withIdentity)
+	if got, ok := flagArg(withIdentity, "--allow-unix-socket-subtree"); ok {
+		t.Errorf("--ssh-identity run should not grant fleet ssh-agent socket (got %q):\n%s", got, withIdentity)
 	}
 }
 

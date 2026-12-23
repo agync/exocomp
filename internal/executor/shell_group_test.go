@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -143,6 +144,9 @@ func TestShellRunDoesNotWaitOnAnInheritedPipe(t *testing.T) {
 // TestShellRunKillsGrandchildOnNormalExit: a child process backgrounded by a
 // job (even with stdio detached) must not outlive the job when the leader exits.
 func TestShellRunKillsGrandchildOnNormalExit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("normal-exit process-group reaping uses Linux waitid(WNOWAIT)")
+	}
 	if testing.Short() {
 		t.Skip("skipping slow process-group shell test in short mode")
 	}
