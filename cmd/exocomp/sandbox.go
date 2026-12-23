@@ -440,7 +440,7 @@ func reportSandbox(ctx context.Context, w io.Writer) {
 	p("  %-18s %s (requested %s)\n", "tier", res.Effective, res.Requested)
 	switch {
 	case res.Enforced:
-		p("  %-18s enforced — key read, abstract socket, pathname socket, and ungranted TCP all refused\n", "probe")
+		p("  %-18s enforced — key read, abstract socket, ungranted pathname socket, and ungranted TCP all refused\n", "probe")
 	case res.Requested == executor.TierDisabled:
 		p("  %-18s not run — %s tier requested\n", "probe", executor.TierDisabled)
 	default:

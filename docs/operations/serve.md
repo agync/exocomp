@@ -196,10 +196,13 @@ so this declaration is inert there.
 **Pathname unix sockets are default-deny.** Every job profile enables nono's
 `linux.af_unix_mediation: "pathname"` (floor ≥ 0.81.0), so `connect(2)` and `bind(2)` to
 ungranted pathname `AF_UNIX` sockets return `EACCES` alongside abstract sockets, and
-`exocomp doctor` asserts both against live probe sockets. Jobs receive only their per-job
-`TMPDIR`, ssh `ControlPath`, and (when active) fleet `ssh-agent` sockets plus, when
-`nsswitch.conf` enables `resolve`, `/run/systemd/resolve/io.systemd.Resolve` (connect-only).
-exocomp's own surfaces remain loopback TCP and no podman socket is mounted into the container.
+`exocomp doctor` asserts both socket connects against live probe sockets. Ansible receives
+only its per-job `TMPDIR`, ssh `ControlPath`, and (when active) fleet `ssh-agent` sockets;
+tofu receives only its per-job `TMPDIR` socket dir; both receive
+`/run/systemd/resolve/io.systemd.Resolve` (connect-only) only when `/etc/nsswitch.conf`
+enables `resolve` and that socket exists. CLI, resolver, hook, and probe profiles receive
+none. exocomp's own surfaces remain loopback TCP and no podman socket is mounted into the
+container.
 
 ### Extra ansible egress ports
 

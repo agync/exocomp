@@ -29,9 +29,9 @@ process memory. A daemon and a CLI claiming from the same database file are both
 the same statement, so which one wins is a database fact, not a race either has to reason
 about.
 
-A job's subprocess runs in its own process group (`Setpgid`); cancelling a job **and**
-reaping a finished job both signal the whole group (`SIGKILL` to `-pid`), not just the
-process the executor started, because a shell that exec'd something else or forked a
+A job's subprocess runs in its own process group (`Setpgid`); cancelling a job signals the
+whole group (`SIGKILL` to `-pid`), and on Linux reaping a finished job does the same via
+`waitid(WNOWAIT)` before `Wait`, because a shell that exec'd something else or forked a
 helper is only reachable by group. Cgroup-capped jobs additionally run `cgroup.kill` in
 teardown.
 

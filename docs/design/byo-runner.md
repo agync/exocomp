@@ -234,9 +234,10 @@ capability moves rather than disappears"). Any code path reaching the mounted so
 arbitrary host-user containers. Therefore:
 
 - The socket mount is **opt-in with the container tier**, off by default.
-- It is kept **off the DR path** and **away from job subprocesses** (nono denies jobs socket
-  access anyway — `af_unix_mediation: "pathname"` defaults to deny for every ungranted
-  pathname `AF_UNIX` socket; execution.md confirms no podman socket is mounted today).
+- It is kept **off the DR path** and **away from job subprocesses** (under the `enforcing`
+  tier, nono's `af_unix_mediation: "pathname"` defaults to deny for every ungranted pathname
+  `AF_UNIX` socket; under `disabled` or a degraded `opportunistic` run there is no kernel
+  policy. execution.md confirms no podman socket is mounted today).
 
 Turning on the podman socket mount would still materially widen the daemon's own host
 authority, even though job sandboxes deny ungranted pathname sockets by policy (and
