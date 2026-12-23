@@ -62,6 +62,9 @@ func TestProbeAssertsTheSandbox(t *testing.T) {
 	if !versionAtLeastFloor(res.NonoVersion) {
 		t.Errorf("nono version %q is below the %s floor", res.NonoVersion, executor.NonoMinVersion)
 	}
+	if !res.PathnameSocketMediated {
+		t.Errorf("sandbox allowed connect(2) to an ungranted pathname AF_UNIX socket")
+	}
 	t.Logf("tier=%s nono=%s landlock=v%d pathname-socket-mediated=%v",
 		res.Effective, res.NonoVersion, res.LandlockABI, res.PathnameSocketMediated)
 }

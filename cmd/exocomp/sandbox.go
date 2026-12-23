@@ -440,7 +440,7 @@ func reportSandbox(ctx context.Context, w io.Writer) {
 	p("  %-18s %s (requested %s)\n", "tier", res.Effective, res.Requested)
 	switch {
 	case res.Enforced:
-		p("  %-18s enforced — key read, abstract socket, and ungranted TCP all refused\n", "probe")
+		p("  %-18s enforced — key read, abstract socket, pathname socket, and ungranted TCP all refused\n", "probe")
 	case res.Requested == executor.TierDisabled:
 		p("  %-18s not run — %s tier requested\n", "probe", executor.TierDisabled)
 	default:
@@ -460,11 +460,5 @@ func reportSandbox(ctx context.Context, w io.Writer) {
 		} else {
 			p("  %-18s NOT enforced, so the dependency resolvers will not run: %s\n", "proxy mode", res.ProxyReason)
 		}
-	}
-	if res.Enforced && !res.PathnameSocketMediated {
-		p("  %-18s pathname AF_UNIX connect is not mediated by any Landlock ABI, so the\n",
-			"unix sockets")
-		p("  %-18s sandbox refuses no such socket a job can name, a mounted resolver\n", "")
-		p("  %-18s socket included. exocomp serves none of its own.\n", "")
 	}
 }

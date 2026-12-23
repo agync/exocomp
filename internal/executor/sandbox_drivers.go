@@ -102,6 +102,50 @@ const jobDirPrefix = "job-"
 // passwdFile is the local user database ssh reads to resolve the running uid.
 const passwdFile = "/etc/passwd"
 
+const (
+	nsswitchPath   = "/etc/nsswitch.conf"
+	resolvedSocket = "/run/systemd/resolve/io.systemd.Resolve"
+)
+
+// hostResolverSockets returns systemd-resolved's query socket when the system
+// is configured to resolve hostnames through libnss_resolve and the socket
+// exists. It never grants the monitor socket, D-Bus, or any parent directory.
+func hostResolverSockets() []string {
+	return hostResolverSocketsFrom(nsswitchPath, resolvedSocket)
+}
+
+func hostResolverSocketsFrom(nsswitch, sock string) []string {
+	if !nsswitchUsesResolve(nsswitch) {
+		return nil
+	}
+	info, err := os.Stat(sock)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return nil
+	}
+	return []string{sock}
+}
+
+func nsswitchUsesResolve(path string) bool {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for line := range strings.SplitSeq(string(body), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		db, rest, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(db) != "hosts" {
+			continue
+		}
+		for field := range strings.FieldsSeq(rest) {
+			name, _, _ := strings.Cut(field, "[")
+			if name == "resolve" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // toolGrant is the read grant for the binary a driver will run: the override
 // when the caller named one, otherwise whatever the default name resolves to
 // on PATH. A driver grants its own tool rather than leaving it to the caller,
@@ -182,6 +226,18 @@ func (a *sandboxedAnsible) Run(ctx context.Context, spec Spec, sink EventSink) (
 	// semaphores, which live in /dev/shm; without it the run dies at startup
 	// with "Unable to use multiprocessing".
 	sb.WritePaths = append(slices.Clone(sb.WritePaths), append(job.grants(), TmpfsRoot, ansibleHome)...)
+	// Under af_unix_mediation = "pathname", ansible-core's multiprocessing RPC
+	// host creates sockets in a pymp-* subdirectory of TMPDIR, ssh ControlPersist
+	// places its sockets directly in controlPath, and FQDN lookups on hosts or
+	// containers configured with libnss_resolve reach io.systemd.Resolve.
+	sb.UnixSocketSubtreeBinds = append(slices.Clone(sb.UnixSocketSubtreeBinds), job.tmp)
+	sb.UnixSocketDirBinds = append(slices.Clone(sb.UnixSocketDirBinds), controlPath)
+	// When the per-job in-memory fleet ssh-agent runs (ansible.go), it listens
+	// at job.private/exocomp-ansible-*/a.sock; ssh only needs connect access.
+	if len(a.opts.FleetSSHKey) > 0 && len(spec.SSHIdentityFiles) == 0 {
+		sb.UnixSocketSubtrees = append(slices.Clone(sb.UnixSocketSubtrees), job.private)
+	}
+	sb.UnixSockets = append(slices.Clone(sb.UnixSockets), hostResolverSockets()...)
 	// ssh resolves the local user through /etc/passwd on startup and aborts
 	// ("No user exists for uid N") when it cannot read it; nono does not grant
 	// it by default. It is a single file, world-readable in the normal case,
@@ -496,6 +552,11 @@ func (t *sandboxedTofu) Run(ctx context.Context, spec Spec, sink EventSink) (Res
 
 	sb := t.sandbox
 	sb.WritePaths = append(slices.Clone(sb.WritePaths), append(job.grants(), tfConfig)...)
+	// OpenTofu provider plugins communicate over unix sockets directly under
+	// TMPDIR; FQDN lookups on hosts or containers using libnss_resolve reach
+	// io.systemd.Resolve.
+	sb.UnixSocketDirBinds = append(slices.Clone(sb.UnixSocketDirBinds), job.tmp)
+	sb.UnixSockets = append(slices.Clone(sb.UnixSockets), hostResolverSockets()...)
 	sb.ReadPaths = append(slices.Clone(sb.ReadPaths), toolGrant(t.opts.Binary, TofuBinary)...)
 
 	// A run-secret bound to reach the tool as a file (KUBECONFIG, an

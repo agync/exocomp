@@ -45,8 +45,22 @@ func TestSandboxArgvWrapsTheCommand(t *testing.T) {
 		ConnectPorts: []int{41235},
 	}, []string{"/usr/bin/tofu", "plan", "-no-color"})
 
-	if got, want := full[:5], []string{"/opt/nono", "run", "--silent", "--no-audit", "--block-net"}; !slices.Equal(got, want) {
+	if got, want := full[:4], []string{"/opt/nono", "run", "--silent", "--no-audit"}; !slices.Equal(got, want) {
 		t.Errorf("launcher prefix = %v, want %v", got, want)
+	}
+	profiles := flagValues(full, "--profile")
+	if len(profiles) != 1 {
+		t.Fatalf("--profile = %v, want one profile path", profiles)
+	}
+	body, err := os.ReadFile(profiles[0])
+	if err != nil {
+		t.Fatalf("read profile %s: %v", profiles[0], err)
+	}
+	if !strings.Contains(string(body), `"af_unix_mediation":"pathname"`) {
+		t.Errorf("profile %s does not enable pathname AF_UNIX mediation: %s", profiles[0], body)
+	}
+	if !slices.Contains(full, "--block-net") {
+		t.Errorf("profile does not pass --block-net: %v", full)
 	}
 
 	sep := slices.Index(full, "--")
@@ -163,9 +177,9 @@ func TestValidateDomain(t *testing.T) {
 	}
 }
 
-// TestSandboxNeverGrantsAUnixSocket: Decision 0005's CVE lesson is that a sandboxed
-// process reaching a powerful local unix socket is the escape. No profile this
-// package builds may carry a socket grant, whatever the caller asks for.
+// TestSandboxNeverGrantsAUnixSocket: no profile grants any unix socket unless
+// the caller explicitly names one, and even then the guard refuses any socket
+// grant covering the data dir, a protected file, or a relative path.
 func TestSandboxNeverGrantsAUnixSocket(t *testing.T) {
 	t.Parallel()
 
@@ -180,6 +194,44 @@ func TestSandboxNeverGrantsAUnixSocket(t *testing.T) {
 		for _, arg := range full {
 			if strings.HasPrefix(arg, "--allow-unix-socket") {
 				t.Errorf("%s: profile grants a unix socket: %v", kind, full)
+			}
+		}
+	}
+
+	okDir := filepath.Join(data, "run", "job-1", "t")
+	okSock := "/run/systemd/resolve/io.systemd.Resolve"
+	full := argvOf(t, executor.KindAnsible, executor.SandboxOptions{
+		DataDir:                data,
+		UnixSockets:            []string{okSock},
+		UnixSocketSubtrees:     []string{okDir},
+		UnixSocketDirBinds:     []string{okDir},
+		UnixSocketSubtreeBinds: []string{okDir},
+	}, []string{"/bin/true"})
+	if got := flagValues(full, "--allow-unix-socket"); !slices.Equal(got, []string{okSock}) {
+		t.Errorf("--allow-unix-socket = %v, want [%s]", got, okSock)
+	}
+	if got := flagValues(full, "--allow-unix-socket-subtree"); !slices.Equal(got, []string{okDir}) {
+		t.Errorf("--allow-unix-socket-subtree = %v, want [%s]", got, okDir)
+	}
+	if got := flagValues(full, "--allow-unix-socket-dir-bind"); !slices.Equal(got, []string{okDir}) {
+		t.Errorf("--allow-unix-socket-dir-bind = %v, want [%s]", got, okDir)
+	}
+	if got := flagValues(full, "--allow-unix-socket-subtree-bind"); !slices.Equal(got, []string{okDir}) {
+		t.Errorf("--allow-unix-socket-subtree-bind = %v, want [%s]", got, okDir)
+	}
+
+	for _, bad := range []string{data, filepath.Dir(data), filepath.Join(data, "host.key"), "rel.sock"} {
+		for _, tc := range []struct {
+			name string
+			opts executor.SandboxOptions
+		}{
+			{"UnixSockets", executor.SandboxOptions{DataDir: data, UnixSockets: []string{bad}}},
+			{"UnixSocketSubtrees", executor.SandboxOptions{DataDir: data, UnixSocketSubtrees: []string{bad}}},
+			{"UnixSocketDirBinds", executor.SandboxOptions{DataDir: data, UnixSocketDirBinds: []string{bad}}},
+			{"UnixSocketSubtreeBinds", executor.SandboxOptions{DataDir: data, UnixSocketSubtreeBinds: []string{bad}}},
+		} {
+			if _, err := executor.ProfileFor("shell", tc.opts).Command([]string{"/bin/true"}); err == nil {
+				t.Errorf("%s(%q): accepted, want refused", tc.name, bad)
 			}
 		}
 	}
