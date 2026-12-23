@@ -14,6 +14,15 @@ which records only bundle-structural history and corrections of fact.
 
 Newest first.
 
+## [0.7.1](https://github.com/agync/exocomp/compare/v0.7.0...v0.7.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **executor:** kill job process group on exit ([38164d9](https://github.com/agync/exocomp/commit/38164d9506429123d1482cf271f4a1e6500ea79b))
+* **sandbox:** enforce pathname AF_UNIX mediation ([ef0d96f](https://github.com/agync/exocomp/commit/ef0d96f7fa0ded21b579cd9271d656895c12df1b))
+* **sandbox:** tighten reap guard and docs ([71bb19e](https://github.com/agync/exocomp/commit/71bb19eda66aa5e7c8cbd54725d05896e778946d))
+
 ## [0.7.0](https://github.com/agync/exocomp/compare/v0.6.0...v0.7.0) (2026-12-22)
 
 
