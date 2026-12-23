@@ -139,3 +139,35 @@ func TestShellRunDoesNotWaitOnAnInheritedPipe(t *testing.T) {
 		t.Errorf("stdout events = %q, want the line the job printed", out)
 	}
 }
+
+// TestShellRunKillsGrandchildOnNormalExit: a child process backgrounded by a
+// job (even with stdio detached) must not outlive the job when the leader exits.
+func TestShellRunKillsGrandchildOnNormalExit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow process-group shell test in short mode")
+	}
+	t.Parallel()
+
+	pidfile := filepath.Join(t.TempDir(), "grandchild.pid")
+	var sink collector
+	res, err := executor.NewShell().Run(context.Background(), executor.Spec{
+		Argv: []string{"/bin/sh", "-c",
+			"/bin/sleep 300 </dev/null >/dev/null 2>&1 & echo $! > " + pidfile + "; exit 0"},
+	}, &sink)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("exit code = %d, want 0", res.ExitCode)
+	}
+	pid := grandchildPID(t, pidfile)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for alive(pid) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if alive(pid) {
+		t.Errorf("grandchild %d outlived the finished job; the process group was not killed", pid)
+	}
+}

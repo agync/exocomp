@@ -158,6 +158,11 @@ func (*Shell) Run(ctx context.Context, spec Spec, sink EventSink) (Result, error
 		wg.Wait()
 	}()
 
+	// Wait for the leader without reaping so its PGID cannot be reused before
+	// signalling remaining group members (killGroupOnExit), then reap with Wait.
+	if cmd.Process != nil {
+		killGroupOnExit(cmd.Process.Pid)
+	}
 	waitErr := cmd.Wait()
 	drainOutput(scanned, stdout, stderr)
 	res := Result{Duration: time.Since(started)}
