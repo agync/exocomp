@@ -29,9 +29,11 @@ process memory. A daemon and a CLI claiming from the same database file are both
 the same statement, so which one wins is a database fact, not a race either has to reason
 about.
 
-A job's subprocess runs in its own process group (`Setpgid`); cancelling a job signals the
-whole group (`SIGKILL` to `-pid`), not just the process the executor started, because a
-shell that exec'd something else or forked a helper is only reachable by group.
+A job's subprocess runs in its own process group (`Setpgid`); cancelling a job **and**
+reaping a finished job both signal the whole group (`SIGKILL` to `-pid`), not just the
+process the executor started, because a shell that exec'd something else or forked a
+helper is only reachable by group. Cgroup-capped jobs additionally run `cgroup.kill` in
+teardown.
 
 Three tiers, in increasing isolation and increasing cost:
 
@@ -69,8 +71,10 @@ fancier one, is what the DR path is allowed to use.
 
 ## `enforcing`
 
-Every job subprocess runs under `nono run` (Landlock on Linux, Apache-2.0, ≥ 0.55.0
-sha256-pinned) with a default-deny filesystem policy built per job kind. The sandbox is
+Every job subprocess runs under `nono run` (Landlock plus seccomp user-notification on
+Linux, Apache-2.0, ≥ 0.81.0 sha256-pinned) with a default-deny filesystem and pathname
+`AF_UNIX` socket policy (`linux.af_unix_mediation: "pathname"` via `--profile`) built per
+job kind. The sandbox is
 spliced in *underneath* the ansible and tofu drivers: it sees the argv and environment
 those drivers finished building, and hands the result to the same local subprocess driver,
 so streaming, process groups, and exit-code semantics have one implementation.
@@ -115,17 +119,18 @@ listening unix sockets, and a listening loopback TCP port, then runs a canary in
 sandbox granting none of them and requires the refusals. Live targets are the point — a
 refusal has to come from the kernel policy, not from there being nothing to reach.
 
-**A `connect(2)` to a pathname `AF_UNIX` socket is not mediated by any Landlock ABI shipped
-so far**: Landlock hooks path opening, and connecting to a unix socket opens nothing.
-Abstract sockets, which Landlock does scope, are refused; pathname ones are not. The socket
-denial in [Decision 0005](../decisions/0005-job-sandboxing-nono.md) therefore holds by placement rather
-than by policy — exocomp ships no unix socket for a job to reach, its own surface is
-loopback TCP, and no podman socket is mounted into the container — and `doctor` prints the
-gap instead of implying a denial it cannot make. The one operator-added exception is the
-host resolver socket a container may mount for name resolution
-([containers](../operations/containers.md#resolving-host-names-under-the-sandbox)).
-This is why the probe asserts against live targets rather than assuming kernel behavior:
-an assumption here would have hidden exactly this gap.
+Pathname `AF_UNIX` sockets are default-deny via nono's `linux.af_unix_mediation: "pathname"`
+seccomp user-notification filter (Landlock ABI 9 also added `LANDLOCK_ACCESS_FS_RESOLVE_UNIX`,
+which nono does not yet enforce). The probe **requires** `connect(2)` to an ungranted
+pathname socket to fail, alongside the key read, abstract socket, and ungranted TCP port, in
+both `--block-net` and proxy (`--allow-domain`) modes. Jobs receive only narrow socket
+grants: ansible gets its per-job `TMPDIR` (subtree bind+connect), ssh `ControlPath` (dir
+bind+connect), and its per-job fleet `ssh-agent` socket under `job.private` (subtree
+connect-only, only when active); tofu gets its per-job `TMPDIR` (dir bind+connect); and both
+get `/run/systemd/resolve/io.systemd.Resolve` (connect-only) when `/etc/nsswitch.conf`
+enables `resolve` and that socket exists. Because seccomp resumes *allowed* sockets in userspace,
+multi-threaded callers can race `sockaddr_un` on allowed sockets; *denied* sockets return
+`EACCES` before the syscall runs and are not affected.
 
 The consequence that matters is unchanged: a playbook is arbitrary code from a git
 repository, and under this tier it cannot read the database, the host key, or the keyring.

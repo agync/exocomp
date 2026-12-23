@@ -140,12 +140,12 @@ Playbooks, tofu, and their dependencies are untrusted-source-derived until prove
   Accepted because sources are operator-added and the resolver cannot read `exocomp.db` or
   the keys.
 - **Host resolver socket in a container —** the recipe for name resolution in a container
-  mounts systemd-resolved's socket, a pathname unix socket that Landlock does not mediate,
-  so every sandboxed job can reach it. A job can resolve any name, and can send data out
-  inside a query to a name server it controls. Accepted for the convenience of named
-  inventory hosts and avoided by an inventory of addresses. It is an exception, for a
-  container, to the placement argument in
-  [Decision 0005](../decisions/0005-job-sandboxing-nono.md).
+  mounts systemd-resolved's socket; when `/etc/nsswitch.conf` enables `resolve` and
+  `/run/systemd/resolve/io.systemd.Resolve` exists, ansible and tofu jobs receive a
+  connect-only grant for that single socket under `linux.af_unix_mediation: "pathname"`
+  (other sockets stay denied). A job can resolve any name, and can send data out inside a
+  query to a name server it controls. Accepted for the convenience of named inventory hosts
+  and avoided by an inventory of addresses.
 - **Shared uv cache —** every source's resolver is granted write on one uv cache,
   `cache/python/uv-cache`, and each venv is hardlink-seeded from it (Decision 0011). A
   poisoned manifest's build backend can therefore change cache entries that a later resolve
@@ -192,10 +192,12 @@ Playbooks, tofu, and their dependencies are untrusted-source-derived until prove
   (ssh-to-self) — and names `--privileged` only as the last resort, so the escape hatch is not the
   path of least resistance. An untrusted playbook must not be run privileged.
 - **Per-job SSH agent socket inside the sandbox —** `a.sock` is a pathname `AF_UNIX` socket
-  under the job's `0700` private directory, which Landlock permits the job's `ssh` client to
-  connect to. A process inside that single job's tree can request SSH challenge signatures from
-  `fleet/ssh` while the job runs; the agent protocol never exports private key bytes, the socket
-  and key are removed when the job ends, and `--ssh-identity` runs omit `fleet/ssh` altogether.
+  under the job's `0700` private directory (`job.private/exocomp-ansible-*/a.sock`), granted
+  connect-only via `UnixSocketSubtrees` under `linux.af_unix_mediation: "pathname"` only when
+  `fleet/ssh` is active for the run. A process inside that single job's tree can request SSH
+  challenge signatures from `fleet/ssh` while the job runs; the agent protocol never exports
+  private key bytes, the socket and key are removed when the job ends, and `--ssh-identity`
+  runs omit `fleet/ssh` and the grant altogether.
 
 ## Reactive engine and approvals
 

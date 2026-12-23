@@ -6,6 +6,20 @@ fixes belong to the project's release notes, not here.
 
 Newest first.
 
+## 2026-12-23
+
+- **Pathname `AF_UNIX` socket gap closed.** [Decision 0005](decisions/0005-job-sandboxing-nono.md),
+  [execution](architecture/execution.md), [serve](operations/serve.md),
+  [containers](operations/containers.md), [threat model](security/threat-model.md),
+  [byo-runner](design/byo-runner.md) and [the bill of materials](sbom/bill-of-materials.md)
+  no longer say pathname `AF_UNIX` connect cannot be refused. Every job profile enables
+  nono's `linux.af_unix_mediation: "pathname"` via `--profile`, raises the nono floor from
+  0.55.0 to 0.81.0 (picking up #1096, #1210, #1902 and #2215), grants only per-job `TMPDIR`,
+  ssh `ControlPath`, the per-job fleet `ssh-agent` socket (when active) and optional
+  `/run/systemd/resolve/io.systemd.Resolve`, and makes `exocomp doctor` assert the refusal
+  in both port and proxy modes. Also notes Landlock ABI 9's `LANDLOCK_ACCESS_FS_RESOLVE_UNIX`
+  (not yet enforced by nono) and process-group reaping on normal job exit.
+
 ## 2026-12-21
 
 - **Sources, API, and CLI docs updated for git source auto-sync and default-branch tracking.**
